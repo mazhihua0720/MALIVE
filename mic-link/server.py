@@ -1195,10 +1195,26 @@ def http_bytes(body, ctype):
     return Response(HTTPStatus.OK, HTTPStatus.OK.phrase, h, body)
 
 
+def access_log(connection, request, path):
+    """记录手机侧关键请求；托盘高频轮询不写，避免日志被本机请求刷满。"""
+    if path in ("/api/tray", "/api/stats", "/api/route", "/api/pcs", "/favicon.ico"):
+        return
+    try:
+        peer = getattr(connection, "remote_address", None)
+        ua = request.headers.get("User-Agent", "")[:160]
+        line = "%s peer=%s method=%s path=%s ua=%s\n" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), peer, request.method, path[:300], ua)
+        with (BASE / "access.log").open("a", encoding="utf-8") as fp:
+            fp.write(line)
+    except Exception:
+        pass
+
+
 async def process_request(connection, request):
+    u = urlparse(request.path)
+    access_log(connection, request, u.path)
     if request.headers.get("Upgrade", "").lower() == "websocket":
         return None
-    u = urlparse(request.path)
     if u.path in ("/", "/index.html"):
         html = (BASE / "index.html").read_text(encoding="utf-8")
         resp = connection.respond(HTTPStatus.OK, html)
