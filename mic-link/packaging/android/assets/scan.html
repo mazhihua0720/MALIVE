@@ -53,7 +53,7 @@
   <div class="status" id="status">正在打开相机…</div>
   <button type="button" id="cancel">改用手动输入 IP</button>
 
-<script src="/jsqr.js"></script>
+<script src="jsqr.js"></script>
 <script>
 (() => {
   const video = document.getElementById('video');
@@ -70,6 +70,13 @@
     try { video.srcObject = null; } catch (e) {}
   }
   window.__stopScanner = stop;
+  window.restart = () => {
+    stop();
+    stopped = false;
+    sent = false;
+    statusEl.textContent = '正在打开相机…';
+    start();
+  };
 
   function done(text) {
     if (sent) return;
