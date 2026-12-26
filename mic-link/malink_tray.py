@@ -128,32 +128,51 @@ def qr_bytes():
 
 
 # ---------------------------------------------------------------- 图标
-def fallback_pixmap(size=64):
+def tray_pixmap(connected=False, talking=False, pulse=False, size=64):
+    """托盘状态图标：未连接灰色；已连接金色；正在传音时外圈呼吸闪烁。"""
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing, True)
-    p.setBrush(QColor("#12151d"))
-    p.setPen(QPen(QColor(GOLD), 2))
-    p.drawRoundedRect(2, 2, size - 4, size - 4, 14, 14)
-    p.setPen(QPen(QColor(GOLD2), 3, Qt.SolidLine, Qt.RoundCap))
-    p.setBrush(QColor(GOLD2))
     r = size / 64.0
-    p.drawRoundedRect(int(26 * r), int(12 * r), int(12 * r), int(22 * r), 6 * r, 6 * r)
+
+    if connected and pulse:
+        glow = QColor(GOLD)
+        glow.setAlpha(72 if talking else 42)
+        p.setBrush(glow)
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(0, 0, size, size, int(18 * r), int(18 * r))
+
+    border = QColor(GOLD if connected else "#3a4150")
+    p.setBrush(QColor("#12151d"))
+    p.setPen(QPen(border, max(1, int(2 * r))))
+    p.drawRoundedRect(int(3 * r), int(3 * r), int(58 * r), int(58 * r), int(14 * r), int(14 * r))
+
+    mic_color = QColor(GOLD2 if connected else "#7d8595")
+    p.setPen(QPen(mic_color, max(2, int(3 * r)), Qt.SolidLine, Qt.RoundCap))
+    p.setBrush(mic_color)
+    p.drawRoundedRect(int(26 * r), int(12 * r), int(12 * r), int(22 * r), int(6 * r), int(6 * r))
     p.setBrush(Qt.NoBrush)
     p.drawArc(int(18 * r), int(20 * r), int(28 * r), int(22 * r), 0, 180 * 16)
     p.drawLine(int(32 * r), int(42 * r), int(32 * r), int(50 * r))
     p.drawLine(int(24 * r), int(51 * r), int(40 * r), int(51 * r))
+
+    # 右下角状态点：灰=等待连接，金=已连接，亮绿=正在传输。
+    dot = QColor("#6b7280")
+    if talking:
+        dot = QColor("#43e083")
+    elif connected:
+        dot = QColor(GOLD2)
+    p.setPen(QPen(QColor("#0a0d13"), max(2, int(2.5 * r))))
+    p.setBrush(dot)
+    d = int(13 * r)
+    p.drawEllipse(int((64 - 17) * r), int((64 - 17) * r), d, d)
     p.end()
     return pm
 
 
-def tray_icon():
-    if ICON_PATH.exists():
-        ic = QIcon(str(ICON_PATH))
-        if not ic.isNull():
-            return ic
-    return QIcon(fallback_pixmap(64))
+def tray_icon(connected=False, talking=False, pulse=False):
+    return QIcon(tray_pixmap(connected, talking, pulse))
 
 
 # ---------------------------------------------------------------- 二维码窗口
@@ -179,6 +198,8 @@ class QrWindow(QWidget):
         """ % (BG, INK, MUTED, GOLD2, MUTED, GOLD, INK, CARD, GOLD2, GOLD2))
         self.info = {"name": "Malink", "ip": "127.0.0.1", "port": PORT}
         self.photo = None
+        self.connected = False
+        self.closing = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -216,14 +237,14 @@ class QrWindow(QWidget):
         lay.addLayout(row)
         lay.addSpacing(12)
 
-        tip = QLabel("手机点 ＋ 扫此码")
-        tip.setObjectName("tip")
-        tip.setAlignment(Qt.AlignCenter)
-        lay.addWidget(tip)
-        sub2 = QLabel("扫完自动添加并切换 · 名称随码带入")
-        sub2.setObjectName("sub")
-        sub2.setAlignment(Qt.AlignCenter)
-        lay.addWidget(sub2)
+        self.lb_tip = QLabel("等待手机扫码连接…")
+        self.lb_tip.setObjectName("tip")
+        self.lb_tip.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.lb_tip)
+        self.lb_sub = QLabel("扫完并连接成功后，本窗口会自动关闭")
+        self.lb_sub.setObjectName("sub")
+        self.lb_sub.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.lb_sub)
         lay.addSpacing(8)
 
         self.lb_url = QLabel("")
@@ -267,10 +288,48 @@ class QrWindow(QWidget):
         except Exception as e:
             self.lb_qr.setText("二维码获取失败\n%s" % e)
 
+    def set_waiting(self):
+        self.connected = False
+        self.closing = False
+        self.lb_tip.setText("等待手机扫码连接…")
+        self.lb_sub.setText("扫完并连接成功后，本窗口会自动关闭")
+        self.lb_qr.setStyleSheet(
+            "background:#ffffff; padding:12px; border:2px solid #232836; border-radius:6px;")
+
+    def mark_connected(self, status=None):
+        if self.closing:
+            return
+        status = status or {}
+        self.connected = True
+        self.closing = True
+        peer = status.get("peer") or "手机"
+        self.lb_tip.setText("✓ 扫码连接成功")
+        if status.get("active"):
+            self.lb_sub.setText("%s 已接入，正在传输语音" % peer)
+        else:
+            self.lb_sub.setText("%s 已接入，窗口即将自动关闭" % peer)
+        self.lb_qr.setStyleSheet(
+            "background:#ffffff; padding:12px; border:2px solid #43e083; border-radius:6px;")
+        QTimer.singleShot(1100, self.hide)
+
+    def update_live(self, status):
+        if not self.isVisible():
+            return
+        if status.get("connected"):
+            if not self.connected:
+                self.mark_connected(status)
+            elif not self.closing:
+                self.lb_sub.setText("手机已连接 · %s" % (status.get("peer") or ""))
+        elif not self.closing:
+            self.connected = False
+            self.lb_tip.setText("等待手机扫码连接…")
+            self.lb_sub.setText("如果手机提示超时，请确认同一 Wi-Fi 或蒲公英组网")
+
     def open_page(self):
         webbrowser.open("https://%s:%s/" % (self.info["ip"], self.info["port"]))
 
     def show_near_tray(self):
+        self.set_waiting()
         self.refresh()
         screen = QApplication.primaryScreen()
         geo = screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
@@ -355,15 +414,19 @@ def main():
     srv.newConnection.connect(on_new_conn)
 
     # 托盘图标与右键菜单
-    tray = QSystemTrayIcon(tray_icon(), app)
-    tray.setToolTip("Malink 客户端")
+    tray = QSystemTrayIcon(tray_icon(False, False), app)
+    tray.setToolTip("MALIVE：等待手机连接")
     menu = QMenu()
+    act_status = QAction("状态：等待手机连接", menu)
+    act_status.setEnabled(False)
     act_show = QAction("显示二维码", menu)
     act_show.triggered.connect(wake_or_boot)
     act_page = QAction("打开手机页面", menu)
     act_page.triggered.connect(lambda: win.open_page())
     act_quit = QAction("退出", menu)
     act_quit.triggered.connect(app.quit)
+    menu.addAction(act_status)
+    menu.addSeparator()
     menu.addAction(act_show)
     menu.addAction(act_page)
     menu.addSeparator()
@@ -376,6 +439,73 @@ def main():
 
     tray.activated.connect(on_tray_activated)
     tray.show()
+
+    live = {"connected": False, "active": False, "known": False, "phase": 0, "errors": 0}
+
+    def render_tray():
+        connected = live["connected"]
+        talking = live["active"]
+        pulse = connected and (talking or live["phase"] % 2 == 0)
+        tray.setIcon(tray_icon(connected, talking, pulse))
+        if talking:
+            text = "MALIVE：正在传输语音"
+            status_text = "状态：手机正在传音"
+        elif connected:
+            text = "MALIVE：手机已连接"
+            status_text = "状态：手机已连接"
+        else:
+            text = "MALIVE：等待手机连接"
+            status_text = "状态：等待手机扫码连接"
+        tray.setToolTip(text)
+        act_status.setText(status_text)
+
+    def on_connected(status):
+        peer = status.get("peer") or "手机"
+        render_tray()
+        if win.isVisible():
+            win.mark_connected(status)
+        tray.showMessage("MALIVE 已连接", "%s 扫码连接成功" % peer,
+                         QSystemTrayIcon.Information, 2200)
+
+    def on_disconnected():
+        render_tray()
+        if win.isVisible():
+            win.update_live({"connected": False})
+
+    def poll_status():
+        if not state["ready"]:
+            return
+        try:
+            status = json.loads(api_get("/api/tray", 1.0).decode("utf-8"))
+            live["errors"] = 0
+            connected = bool(status.get("connected"))
+            active = bool(status.get("active"))
+            was_connected = live["connected"]
+            live["connected"] = connected
+            live["active"] = active
+            live["known"] = True
+            if connected and not was_connected:
+                on_connected(status)
+            elif not connected and was_connected:
+                on_disconnected()
+            if win.isVisible():
+                win.update_live(status)
+            render_tray()
+        except Exception:
+            # 服务重启瞬间不立刻把图标打成失败态，连续 5 次失败再回到灰色。
+            live["errors"] += 1
+            if live["errors"] >= 5:
+                live["connected"] = False
+                live["active"] = False
+                render_tray()
+
+    status_timer = QTimer(app)
+    status_timer.timeout.connect(poll_status)
+    status_timer.start(1000)
+
+    icon_timer = QTimer(app)
+    icon_timer.timeout.connect(lambda: (live.__setitem__("phase", live["phase"] + 1), render_tray()))
+    icon_timer.start(650)
 
     def on_booted():
         state["ready"] = True

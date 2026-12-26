@@ -1005,7 +1005,12 @@ async def handler(ws):
         await relay_hop(ws, hop_to)
         return
     cid = id(ws)
-    conn = {"id": cid, "last_seq": None, "codec": None, "ts": time.monotonic()}
+    peer = ""
+    try:
+        peer = "%s:%s" % ws.remote_address
+    except Exception:
+        pass
+    conn = {"id": cid, "last_seq": None, "codec": None, "ts": time.monotonic(), "peer": peer}
     if not is_relay:
         LIVE[cid] = conn
         if state.get("owner") is None:
@@ -1134,6 +1139,25 @@ def roster():
     return {"target": NET["target"] or NET["id"], "pcs": pcs}
 
 
+def tray_status():
+    """供本机托盘轮询：只表示手机网页/APP 的 WebSocket 是否在线，不等同于正在说话。"""
+    latest = None
+    if LIVE:
+        cid = max(LIVE, key=lambda k: LIVE[k].get("ts", 0))
+        latest = LIVE[cid]
+    return {
+        "connected": bool(LIVE),
+        "clients": len(LIVE),
+        "active": bool(state.get("active")),
+        "has_owner": state.get("owner") is not None,
+        "peer": (latest or {}).get("peer", ""),
+        "name": NET.get("name", ""),
+        "ip": NET.get("ip", ""),
+        "port": PORT,
+        "ts": time.time(),
+    }
+
+
 def qr_png():
     import qrcode
     payload = json.dumps({"malink": 1, "ip": NET["ip"], "port": PORT,
@@ -1184,6 +1208,11 @@ async def process_request(connection, request):
     if u.path == "/api/pcs":
         resp = connection.respond(HTTPStatus.OK, json.dumps(roster(), ensure_ascii=False))
         resp.headers["Content-Type"] = "application/json; charset=utf-8"
+        return resp
+    if u.path == "/api/tray":
+        resp = connection.respond(HTTPStatus.OK, json.dumps(tray_status(), ensure_ascii=False))
+        resp.headers["Content-Type"] = "application/json; charset=utf-8"
+        resp.headers["Cache-Control"] = "no-store"
         return resp
     if u.path == "/api/select":
         tid = (parse_qs(u.query).get("id") or [None])[0]
