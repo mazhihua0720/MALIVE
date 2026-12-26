@@ -298,13 +298,13 @@
             </div>
             <span class="status warn">第三方驱动 · 需管理员安装</span>
             <ul class="facts">
-              <li>解压后以管理员身份运行 <code>VBCABLE_Setup_x64.exe</code></li>
-              <li>安装完成后建议重启电脑</li>
-              <li>AI/会议软件的麦克风选择 <code>CABLE Output</code></li>
+              <li>从 VB-Audio 官网下载最新驱动包并解压</li>
+              <li>以管理员身份运行 <code>VBCABLE_Setup_x64.exe</code></li>
+              <li>安装完成后建议重启电脑，AI/会议软件选择 <code>CABLE Output</code></li>
               <li class="warn">不要随意开启“侦听此设备”，否则可能产生回音或啸叫</li>
             </ul>
             <div class="card-actions">
-              <a class="btn btn-ghost" href="https://github.com/mazhihua0720/MALIVE/releases/download/v2.4.1/VBCABLE_Pack46.zip" download>下载驱动包</a>
+              <a class="btn btn-ghost" href="https://vb-audio.com/Cable/" target="_blank" rel="noopener noreferrer">前往官网下载</a>
               <a class="btn btn-ghost btn-small" href="#faq">为什么需要它？</a>
             </div>
           </article>
@@ -354,7 +354,7 @@
           <b>SHA256 校验值（2.4.1）</b>
           <div>Windows：<span class="mono">21f7e2be71c5e53084c8db00918ec43a3550a88c0bc3cdde37ec465c7a9d2ad3</span></div>
           <div>Android：<span class="mono">a674546093ceda6590a0d82d13afef391ed67afc8e3f101a5464dd40e1ebc706</span></div>
-          <div>VB-CABLE：<span class="mono">bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90</span></div>
+          <div>VB-CABLE：请以 VB-Audio 官网最新包为准，不在本项目 Release 中代为分发。</div>
           <div><a href="https://github.com/mazhihua0720/MALIVE/releases/download/v2.4.1/SHA256SUMS-2.4.1.txt">下载校验文件</a></div>
         </div>
       </div>
@@ -374,7 +374,7 @@
             <h3>装电脑端和虚拟声卡</h3>
             <ol>
               <li>下载并解压 <code>MALIVE-Windows-x64-2.4.1.zip</code>。</li>
-              <li>管理员安装 VB-CABLE，安装后重启。</li>
+              <li>从 <a href="https://vb-audio.com/Cable/" target="_blank" rel="noopener noreferrer">VB-Audio 官网</a>下载并管理员安装 VB-CABLE，安装后重启。</li>
               <li>运行文件夹里的 <code>Malink.exe</code>。</li>
               <li>右下角托盘找到金色麦克风图标，左键打开二维码。</li>
             </ol>
@@ -462,7 +462,7 @@
         </details>
         <details>
           <summary>为什么必须安装 VB-CABLE？</summary>
-          <p>MALIVE 把手机音频传到电脑后，需要一个“虚拟麦克风”让其他软件读取。VB-CABLE 提供 <code>CABLE Input</code> 和 <code>CABLE Output</code>：MALIVE 写入 Input，AI/会议软件从 Output 取声。</p>
+          <p>MALIVE 把手机音频传到电脑后，需要一个“虚拟麦克风”让其他软件读取。VB-CABLE 提供 <code>CABLE Input</code> 和 <code>CABLE Output</code>：MALIVE 写入 Input，AI/会议软件从 Output 取声。VB-CABLE 是 VB-Audio 的捐赠软件，驱动授权与批量分发以官网条款为准。</p>
         </details>
         <details>
           <summary>手机和电脑不在同一个 Wi‑Fi 能用吗？</summary>
