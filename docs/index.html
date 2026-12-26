@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="MALIVE（MicLink）手机无线麦克风与 AI 语音入口框架下载中心。支持 Windows 测试包、Android APK、架构文档和苹果端源码构建说明。">
+  <title>MALIVE 下载中心 · 手机无线麦克风</title>
+  <style>
+    :root{
+      --bg:#07111f;
+      --bg-soft:#0d1b31;
+      --card:rgba(255,255,255,.075);
+      --card-strong:rgba(255,255,255,.12);
+      --line:rgba(255,255,255,.13);
+      --text:#f7fbff;
+      --muted:#b8c7dc;
+      --muted-2:#8799b2;
+      --gold:#f5c451;
+      --gold-2:#ffdf83;
+      --cyan:#55d6ff;
+      --green:#58e6a8;
+      --orange:#ffad66;
+      --red:#ff7b8a;
+      --shadow:0 24px 80px rgba(0,0,0,.38);
+      --radius:24px;
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{
+      margin:0;
+      color:var(--text);
+      font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+      background:
+        radial-gradient(1100px 620px at 8% -12%,rgba(85,214,255,.24),transparent 60%),
+        radial-gradient(900px 560px at 96% 2%,rgba(245,196,81,.18),transparent 58%),
+        radial-gradient(800px 700px at 50% 110%,rgba(88,230,168,.10),transparent 62%),
+        linear-gradient(180deg,#060d19 0%,#09162a 46%,#07111f 100%);
+      min-height:100vh;
+      line-height:1.65;
+      overflow-x:hidden;
+    }
+    a{color:inherit;text-decoration:none}
+    button,a{ -webkit-tap-highlight-color:transparent }
+    .wrap{width:min(1180px,calc(100% - 32px));margin:0 auto}
+    .nav{
+      position:sticky;top:0;z-index:20;
+      backdrop-filter:blur(18px);
+      background:rgba(5,12,24,.68);
+      border-bottom:1px solid rgba(255,255,255,.08);
+    }
+    .nav-inner{height:64px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+    .brand{display:flex;align-items:center;gap:11px;font-weight:900;letter-spacing:.04em}
+    .logo{
+      width:38px;height:38px;border-radius:13px;display:grid;place-items:center;
+      background:linear-gradient(145deg,var(--gold-2),var(--gold) 45%,#c98918);
+      color:#17110a;box-shadow:0 10px 30px rgba(245,196,81,.28);font-size:20px;
+    }
+    .brand small{display:block;color:var(--muted-2);font-size:11px;font-weight:600;letter-spacing:.12em}
+    .nav-links{display:flex;gap:18px;color:var(--muted);font-size:14px}
+    .nav-links a:hover{color:#fff}
+    @media(max-width:760px){.nav-links{display:none}}
+
+    .hero{padding:64px 0 34px}
+    .hero-grid{display:grid;grid-template-columns:1.18fr .82fr;gap:34px;align-items:center}
+    @media(max-width:920px){.hero-grid{grid-template-columns:1fr}.hero{padding-top:42px}}
+    .pill{
+      display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border:1px solid var(--line);
+      border-radius:999px;background:rgba(255,255,255,.07);color:var(--muted);font-size:13px;margin-bottom:18px;
+    }
+    .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 16px var(--green)}
+    h1{
+      margin:0 0 18px;font-size:clamp(34px,6vw,66px);line-height:1.06;letter-spacing:-.04em;font-weight:950;
+    }
+    .grad{
+      background:linear-gradient(92deg,#fff 0%,#ffe6a1 38%,var(--cyan) 100%);
+      -webkit-background-clip:text;background-clip:text;color:transparent;
+    }
+    .lead{max-width:680px;color:var(--muted);font-size:clamp(16px,2vw,19px);margin:0 0 28px}
+    .cta-row{display:flex;flex-wrap:wrap;gap:13px;margin:26px 0 18px}
+    .btn{
+      display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:50px;padding:0 22px;
+      border-radius:15px;font-weight:850;font-size:15px;border:1px solid transparent;transition:.18s ease;
+      cursor:pointer;white-space:nowrap;
+    }
+    .btn-primary{
+      color:#17110a;background:linear-gradient(135deg,var(--gold-2),var(--gold));
+      box-shadow:0 16px 38px rgba(245,196,81,.28);
+    }
+    .btn-primary:hover{transform:translateY(-2px);box-shadow:0 20px 44px rgba(245,196,81,.36)}
+    .btn-ghost{color:#fff;background:rgba(255,255,255,.08);border-color:var(--line)}
+    .btn-ghost:hover{background:rgba(255,255,255,.13);transform:translateY(-2px)}
+    .btn-small{min-height:40px;padding:0 14px;border-radius:12px;font-size:13px}
+    .meta-row{display:flex;flex-wrap:wrap;gap:10px;color:var(--muted-2);font-size:13px}
+    .meta-row span{display:inline-flex;align-items:center;gap:6px}
+
+    .qr-card{
+      justify-self:center;width:min(360px,100%);padding:24px;border-radius:var(--radius);
+      background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.055));
+      border:1px solid var(--line);box-shadow:var(--shadow);text-align:center;
+    }
+    .qr-box{background:#fff;border-radius:20px;padding:18px;margin:4px auto 18px;width:230px;height:230px;display:grid;place-items:center}
+    .qr-box img{width:100%;height:100%;object-fit:contain;display:block}
+    .qr-card h3{margin:0 0 6px;font-size:20px}
+    .qr-card p{margin:0;color:var(--muted);font-size:14px}
+
+    section{padding:34px 0}
+    .section-head{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:22px}
+    h2{margin:0;font-size:clamp(25px,3.4vw,38px);letter-spacing:-.03em;line-height:1.15}
+    .section-head p{margin:8px 0 0;color:var(--muted);max-width:720px}
+    .grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    .grid-2{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+    @media(max-width:900px){.grid-3{grid-template-columns:1fr 1fr}}
+    @media(max-width:680px){.grid-2,.grid-3{grid-template-columns:1fr}.section-head{display:block}}
+    .card{
+      border:1px solid var(--line);border-radius:var(--radius);background:var(--card);
+      padding:24px;box-shadow:0 16px 50px rgba(0,0,0,.18);
+    }
+    .download-card{display:flex;flex-direction:column;gap:16px;position:relative;overflow:hidden}
+    .download-card:before{content:"";position:absolute;inset:0 0 auto;height:3px;background:linear-gradient(90deg,var(--cyan),var(--gold),var(--green));opacity:.85}
+    .platform{display:flex;align-items:center;gap:13px}
+    .platform-icon{
+      width:48px;height:48px;border-radius:16px;display:grid;place-items:center;font-size:25px;
+      background:rgba(255,255,255,.1);border:1px solid var(--line);flex:0 0 auto;
+    }
+    .platform h3{margin:0;font-size:21px}
+    .platform p{margin:2px 0 0;color:var(--muted-2);font-size:13px}
+    .status{
+      display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:800;
+      border:1px solid var(--line);width:max-content;
+    }
+    .status.ok{color:#bff8df;background:rgba(88,230,168,.12);border-color:rgba(88,230,168,.28)}
+    .status.warn{color:#ffe0b8;background:rgba(255,173,102,.12);border-color:rgba(255,173,102,.3)}
+    .status.off{color:#d5deea;background:rgba(184,199,220,.1);border-color:rgba(184,199,220,.22)}
+    .facts{display:grid;gap:8px;color:var(--muted);font-size:14px;margin:0;padding:0;list-style:none}
+    .facts li{display:flex;gap:9px;align-items:flex-start}
+    .facts li:before{content:"✓";color:var(--green);font-weight:900}
+    .facts li.warn:before{content:"!";color:var(--orange)}
+    .card-actions{margin-top:auto;display:flex;flex-wrap:wrap;gap:10px}
+    .disabled-btn{
+      opacity:.58;cursor:not-allowed;background:rgba(255,255,255,.07);color:var(--muted);
+      border:1px dashed rgba(255,255,255,.22);
+    }
+
+    .steps{counter-reset:step;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    @media(max-width:900px){.steps{grid-template-columns:1fr}}
+    .step{position:relative;padding:24px;border:1px solid var(--line);border-radius:var(--radius);background:rgba(255,255,255,.065)}
+    .step-num{
+      width:38px;height:38px;border-radius:13px;display:grid;place-items:center;font-weight:950;color:#111;
+      background:linear-gradient(135deg,var(--cyan),#a8ecff);margin-bottom:14px;
+    }
+    .step:nth-child(2) .step-num{background:linear-gradient(135deg,var(--gold-2),var(--gold))}
+    .step:nth-child(3) .step-num{background:linear-gradient(135deg,#a8ffd9,var(--green))}
+    .step h3{margin:0 0 8px;font-size:19px}
+    .step p,.step li{color:var(--muted);font-size:14px}
+    .step ol{margin:8px 0 0;padding-left:20px}
+    code,.mono{
+      font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+      background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.09);border-radius:7px;padding:1px 6px;font-size:.92em;
+      word-break:break-all;
+    }
+    .hash-box{margin-top:14px;padding:14px;border-radius:14px;background:rgba(0,0,0,.24);border:1px solid rgba(255,255,255,.09)}
+    .hash-box div{margin:8px 0;color:var(--muted);font-size:12px}
+    .hash-box b{color:#dce8f7}
+    .note{
+      border-left:3px solid var(--gold);background:rgba(245,196,81,.09);padding:15px 17px;border-radius:0 15px 15px 0;
+      color:#f4e4bd;font-size:14px;margin:16px 0;
+    }
+    .note.cyan{border-color:var(--cyan);background:rgba(85,214,255,.09);color:#d7f5ff}
+    .faq details{
+      border:1px solid var(--line);border-radius:16px;background:rgba(255,255,255,.065);
+      padding:16px 18px;margin:11px 0;
+    }
+    .faq summary{cursor:pointer;font-weight:850;font-size:16px}
+    .faq p{color:var(--muted);margin:10px 0 0}
+    .footer{
+      border-top:1px solid rgba(255,255,255,.09);padding:30px 0 90px;color:var(--muted-2);font-size:13px;
+    }
+    .footer-grid{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+    .footer a{color:var(--muted)}
+    .footer a:hover{color:#fff}
+    .mobile-bar{
+      position:fixed;left:12px;right:12px;bottom:12px;z-index:30;display:none;
+      padding:10px;border-radius:20px;background:rgba(5,12,24,.86);border:1px solid var(--line);
+      backdrop-filter:blur(18px);box-shadow:var(--shadow);gap:9px;
+    }
+    .mobile-bar .btn{flex:1;min-height:46px}
+    @media(max-width:760px){.mobile-bar{display:flex}.footer{padding-bottom:110px}}
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top" aria-label="MALIVE 首页">
+        <span class="logo">麦</span>
+        <span>MALIVE<small>MICLINK VOICE BRIDGE</small></span>
+      </a>
+      <div class="nav-links">
+        <a href="#download">下载</a>
+        <a href="#install">安装步骤</a>
+        <a href="#status">支持状态</a>
+        <a href="#faq">常见问题</a>
+        <a href="ARCHITECTURE.md">架构文档</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero" id="top">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="pill"><span class="dot"></span>2.4.1 测试下载版 · 2026-12-26 构建</span>
+        <h1>把手机变成电脑的<br><span class="grad">无线麦克风与 AI 语音入口</span></h1>
+        <p class="lead">
+          MALIVE（源码名 MicLink）让手机采集的声音通过局域网或异地组网传到 Windows 电脑，
+          写入虚拟声卡，供会议、录音、AI 助手和语音输入使用。本页提供真实构建产物；
+          尚未完成签名、上架或真机验收的平台，会明确标注，不提供假安装包。
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#download">立即下载</a>
+          <a class="btn btn-ghost" href="#install">查看新手安装步骤</a>
+          <a class="btn btn-ghost" href="VOICE_ROUTER.md">AI 语音调度说明</a>
+        </div>
+        <div class="meta-row">
+          <span>● Windows 10/11 x64 测试包</span>
+          <span>● Android 7.0+ APK</span>
+          <span>● 开源仓库与架构文档</span>
+        </div>
+      </div>
+      <div class="qr-card">
+        <div class="qr-box">
+          <img src="assets/malive-download-qr.png" alt="手机扫描打开 MALIVE 下载页">
+        </div>
+        <h3>手机扫码打开下载页</h3>
+        <p>电脑浏览时可用手机扫码，直接下载 Android APK；Windows 包请在电脑上下载安装。</p>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="download">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>下载中心</h2>
+            <p>请按设备选择。Windows 包约 140 MB，已内置 Python 运行依赖与 ffmpeg；首次使用仍需安装 VB-CABLE 虚拟声卡。</p>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <article class="card download-card">
+            <div class="platform">
+              <div class="platform-icon">🪟</div>
+              <div>
+                <h3>Windows 电脑端</h3>
+                <p>免安装绿色测试包 · x64</p>
+              </div>
+            </div>
+            <span class="status warn">测试构建 · 未做代码签名</span>
+            <ul class="facts">
+              <li>版本：2.4.1，构建日期 2026-12-26</li>
+              <li>系统：Windows 10/11 x64；旧系统需另行适配</li>
+              <li>用途：接收手机音频、托盘二维码、虚拟声卡写入</li>
+              <li class="warn">SmartScreen 可能拦截，需手动选择“仍要运行”</li>
+            </ul>
+            <div class="card-actions">
+              <a class="btn btn-primary" href="https://github.com/mazhihua0720/MALIVE/releases/download/v2.4.1/MALIVE-Windows-x64-2.4.1.zip" download>下载 Windows ZIP</a>
+              <a class="btn btn-ghost btn-small" href="#install">安装教程</a>
+            </div>
+          </article>
+
+          <article class="card download-card">
+            <div class="platform">
+              <div class="platform-icon">🤖</div>
+              <div>
+                <h3>Android 手机端</h3>
+                <p>WebView 瘦客户端 APK</p>
+              </div>
+            </div>
+            <span class="status warn">自签名测试包 · 未上架应用商店</span>
+            <ul class="facts">
+              <li>版本：2.4.1（versionCode 241）</li>
+              <li>系统：Android 7.0（API 24）及以上</li>
+              <li>用途：扫码/填写电脑地址，打开手机收音页面</li>
+              <li class="warn">安装时需允许“未知来源应用”</li>
+            </ul>
+            <div class="card-actions">
+              <a class="btn btn-primary" href="https://github.com/mazhihua0720/MALIVE/releases/download/v2.4.1/MALIVE-Android-2.4.1.apk" download>下载 Android APK</a>
+              <a class="btn btn-ghost btn-small" href="#install">安装教程</a>
+            </div>
+          </article>
+
+          <article class="card download-card">
+            <div class="platform">
+              <div class="platform-icon">🔊</div>
+              <div>
+                <h3>VB-CABLE 驱动</h3>
+                <p>Windows 虚拟声卡依赖</p>
+              </div>
+            </div>
+            <span class="status warn">第三方驱动 · 需管理员安装</span>
+            <ul class="facts">
+              <li>解压后以管理员身份运行 <code>VBCABLE_Setup_x64.exe</code></li>
+              <li>安装完成后建议重启电脑</li>
+              <li>AI/会议软件的麦克风选择 <code>CABLE Output</code></li>
+              <li class="warn">不要随意开启“侦听此设备”，否则可能产生回音或啸叫</li>
+            </ul>
+            <div class="card-actions">
+              <a class="btn btn-ghost" href="https://github.com/mazhihua0720/MALIVE/releases/download/v2.4.1/VBCABLE_Pack46.zip" download>下载驱动包</a>
+              <a class="btn btn-ghost btn-small" href="#faq">为什么需要它？</a>
+            </div>
+          </article>
+        </div>
+
+        <div class="grid-2" style="margin-top:16px">
+          <article class="card">
+            <div class="platform">
+              <div class="platform-icon">🍎</div>
+              <div>
+                <h3>macOS / iOS</h3>
+                <p>工程、脚本与 CI 已准备，但当前 Windows 机不能出正式苹果包</p>
+              </div>
+            </div>
+            <span class="status off">暂无官方签名安装包</span>
+            <p style="color:var(--muted);font-size:14px;margin:14px 0">
+              iOS 长期安装需要 Apple Developer 账号、签名与 TestFlight/App Store 审核；
+              macOS 正式分发还需要公证。当前可在 Mac 上按文档构建，或用 Xcode/自签方式安装到自己的设备。
+            </p>
+            <div class="card-actions">
+              <a class="btn btn-ghost" href="https://github.com/mazhihua0720/MALIVE/tree/main/mic-link/packaging/ios">查看 iOS 工程</a>
+              <a class="btn btn-ghost" href="https://github.com/mazhihua0720/MALIVE/tree/main/mic-link/packaging/macos">查看 macOS 脚本</a>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="platform">
+              <div class="platform-icon">🧠</div>
+              <div>
+                <h3>AI 语音调度器</h3>
+                <p>“说应用名 → 唤起窗口 → 尝试触发语音输入”的实验模块</p>
+              </div>
+            </div>
+            <span class="status warn">代码与静态自检完成 · 待真人落字验收</span>
+            <p style="color:var(--muted);font-size:14px;margin:14px 0">
+              支持 Windows 图形应用 UIA/坐标适配，以及 Codex、Claude Code、终端类程序走系统听写兜底。
+              该模块依赖语音模型和本机配置，<b>不包含在本次图形端 ZIP 的开箱即用承诺内</b>。
+            </p>
+            <div class="card-actions">
+              <a class="btn btn-ghost" href="VOICE_ROUTER.md">阅读使用说明</a>
+              <a class="btn btn-ghost" href="ARCHITECTURE.md">查看整体架构</a>
+            </div>
+          </article>
+        </div>
+
+        <div class="hash-box">
+          <b>SHA256 校验值（2.4.1）</b>
+          <div>Windows：<span class="mono">21f7e2be71c5e53084c8db00918ec43a3550a88c0bc3cdde37ec465c7a9d2ad3</span></div>
+          <div>Android：<span class="mono">a674546093ceda6590a0d82d13afef391ed67afc8e3f101a5464dd40e1ebc706</span></div>
+          <div>VB-CABLE：<span class="mono">bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90</span></div>
+          <div><a href="https://github.com/mazhihua0720/MALIVE/releases/download/v2.4.1/SHA256SUMS-2.4.1.txt">下载校验文件</a></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>三步跑通</h2>
+            <p>第一次使用建议电脑和手机连同一个 Wi‑Fi；如果不在同一网络，可后续使用蒲公英等异地组网。</p>
+          </div>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div class="step-num">1</div>
+            <h3>装电脑端和虚拟声卡</h3>
+            <ol>
+              <li>下载并解压 <code>MALIVE-Windows-x64-2.4.1.zip</code>。</li>
+              <li>管理员安装 VB-CABLE，安装后重启。</li>
+              <li>运行文件夹里的 <code>Malink.exe</code>。</li>
+              <li>右下角托盘找到金色麦克风图标，左键打开二维码。</li>
+            </ol>
+            <div class="note">若 Windows 拦截未签名程序：点“更多信息”→“仍要运行”。这是因为当前没有购买代码签名证书。</div>
+          </div>
+          <div class="step">
+            <div class="step-num">2</div>
+            <h3>手机添加电脑</h3>
+            <ol>
+              <li>Android 手机下载安装 APK，允许未知来源。</li>
+              <li>打开 APP，扫描电脑托盘二维码。</li>
+              <li>如果扫码不可用，手动输入电脑显示的 IP 和端口。</li>
+              <li>允许麦克风和相机权限，保持收音页面在前台。</li>
+            </ol>
+            <div class="note cyan">APK 只有约 73 KB 是正常的：它是承载电脑端网页的原生壳，音频处理和页面主要由电脑端提供。</div>
+          </div>
+          <div class="step">
+            <div class="step-num">3</div>
+            <h3>给 AI 或会议软件选麦克风</h3>
+            <ol>
+              <li>打开豆包、千问、WorkBuddy、会议或录音软件。</li>
+              <li>麦克风输入选择 <code>CABLE Output</code>。</li>
+              <li>在手机页面开始说话，电脑端会把声音写入虚拟声卡。</li>
+              <li>若对方听不到，先检查托盘服务、防火墙和默认输入设备。</li>
+            </ol>
+            <div class="note">不要把 <code>CABLE Output</code> 的“侦听此设备”打开。给 AI 软件供声不需要侦听，打开后容易把声音再次播放形成啸叫。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="status">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>真实支持状态</h2>
+            <p>为了避免把“代码写完”说成“已经稳定可用”，以下按当前构建和验收情况标注。</p>
+          </div>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="status ok">已构建</span>
+            <h3>Windows 接收端</h3>
+            <p style="color:var(--muted);font-size:14px">PyInstaller 构建成功，产物包含主程序、页面、降噪模型与 ffmpeg；尚未在干净 Windows 系统和所有版本上完成安装回归。</p>
+          </article>
+          <article class="card">
+            <span class="status ok">已构建</span>
+            <h3>Android 呼叫端</h3>
+            <p style="color:var(--muted);font-size:14px">APK 已完成编译、对齐和自签名，版本号 2.4.1；尚未上架应用商店，也未覆盖所有机型后台保活测试。</p>
+          </article>
+          <article class="card">
+            <span class="status warn">待真机验收</span>
+            <h3>AI 自动点麦</h3>
+            <p style="color:var(--muted);font-size:14px">不同客户端版本、分辨率、DPI、管理员权限和窗口布局都会影响按钮定位；需按真人说话后文字是否落框逐项校准。</p>
+          </article>
+          <article class="card">
+            <span class="status off">需 Mac</span>
+            <h3>macOS 接收端</h3>
+            <p style="color:var(--muted);font-size:14px">有构建脚本和 BlackHole 适配说明，但当前产物不是在 macOS 上构建，不能宣称已出 DMG 或已公证。</p>
+          </article>
+          <article class="card">
+            <span class="status off">需签名</span>
+            <h3>iOS 呼叫端</h3>
+            <p style="color:var(--muted);font-size:14px">有 Swift 工程和 CI 思路；未完成 Xcode 编译、描述文件、TestFlight 或 App Store 审核。</p>
+          </article>
+          <article class="card">
+            <span class="status warn">网络长测中</span>
+            <h3>弱网与后台</h3>
+            <p style="color:var(--muted);font-size:14px">Opus、抖动缓冲、重连和组网方案已在工程中，但 2G/3G/5G、息屏、后台和通话打断仍需长时间真机测试。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="faq">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2>新手常见问题</h2>
+          </div>
+        </div>
+        <details open>
+          <summary>下载后 Windows 提示“Windows 已保护你的电脑”怎么办？</summary>
+          <p>这是因为安装包还没有商业代码签名证书，不代表文件一定有病毒。可点击“更多信息”→“仍要运行”。下载后建议核对本页 SHA256，并只从本仓库 Release 页面获取文件。</p>
+        </details>
+        <details>
+          <summary>为什么必须安装 VB-CABLE？</summary>
+          <p>MALIVE 把手机音频传到电脑后，需要一个“虚拟麦克风”让其他软件读取。VB-CABLE 提供 <code>CABLE Input</code> 和 <code>CABLE Output</code>：MALIVE 写入 Input，AI/会议软件从 Output 取声。</p>
+        </details>
+        <details>
+          <summary>手机和电脑不在同一个 Wi‑Fi 能用吗？</summary>
+          <p>可以，但需要异地组网、端口映射或中继服务器。普通用户优先使用同一局域网；跨网络推荐使用蒲公英等国内可直接登录的组网工具，并以实际分配的虚拟 IP 为准。</p>
+        </details>
+        <details>
+          <summary>说“豆包/千问/WorkBuddy”能保证自动点开麦克风吗？</summary>
+          <p>不能对所有版本做无条件保证。图形客户端可通过控件识别、快捷键和坐标校准尝试点击；Codex、Claude Code、终端类程序没有统一麦克风按钮，应聚焦窗口后走 Windows 系统听写。每次客户端改版或分辨率变化后可能需要重新校准。</p>
+        </details>
+        <details>
+          <summary>苹果手机为什么没有直接下载按钮？</summary>
+          <p>iOS 不允许像 Android 一样随意安装未审核 APK 类包。长期公开下载需要 Apple Developer 账号、TestFlight 或 App Store；自己测试可使用 Xcode 或自签工具，且免费签名通常有有效期。</p>
+        </details>
+        <details>
+          <summary>下载包里会不会带证书、录音或日志？</summary>
+          <p>本次发布 ZIP 已检查，不包含 <code>cert.pem</code>、<code>key.pem</code>、日志、WAV 录音、<code>apply.json</code>、<code>geo.json</code>、<code>pcs.json</code>、本机语音配置和 <code>__pycache__</code>。运行后生成的本机证书与配置仍只保存在用户自己的电脑上。</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-grid">
+      <div>
+        <b style="color:#eaf2ff">MALIVE · MicLink</b><br>
+        手机无线麦克风、虚拟声卡与 AI 语音入口框架。<br>
+        本项目按当前实际完成状态提供测试包，不承诺所有系统和第三方应用开箱即用。
+      </div>
+      <div style="display:grid;gap:7px">
+        <a href="https://github.com/mazhihua0720/MALIVE">GitHub 仓库</a>
+        <a href="https://github.com/mazhihua0720/MALIVE/releases">全部 Release</a>
+        <a href="ARCHITECTURE.md">架构说明</a>
+        <a href="VOICE_ROUTER.md">语音调度器文档</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="mobile-bar">
+    <a class="btn btn-primary" href="https://github.com/mazhihua0720/MALIVE/releases/download/v2.4.1/MALIVE-Windows-x64-2.4.1.zip">Windows 下载</a>
+    <a class="btn btn-ghost" href="https://github.com/mazhihua0720/MALIVE/releases/download/v2.4.1/MALIVE-Android-2.4.1.apk">安卓 APK</a>
+  </div>
+</body>
+</html>

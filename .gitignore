@@ -19,3 +19,11 @@ mic-link/central/admin_store.json
 mic-link/central/device_id.txt
 
 *.wav
+# Release signing keys
+*.keystore
+*.jks
+*.p12
+*.pfx
+# Local runtime state
+mic-link/pcs.json
+mic-link/voice_apps.json

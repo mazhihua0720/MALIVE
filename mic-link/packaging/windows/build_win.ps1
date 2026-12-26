@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 # Malink Windows 电脑端（接收端）打包脚本 → build_apps\win\dist\Malink\Malink.exe
 # 用法：powershell -ExecutionPolicy Bypass -File build_win.ps1 [-Python <python.exe>] [-Out <输出目录>]
 # 依赖（pip install）：pyinstaller PySide6-Essentials pillow pystray numpy sounddevice websockets cryptography qrcode imageio-ffmpeg
@@ -9,6 +9,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $HERE = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SRC = (Resolve-Path (Join-Path $HERE '..\..')).Path          # mic-link 源码目录
+$Version = '0.0.0'
+$versionFile = Join-Path $SRC 'VERSION'
+if (Test-Path -LiteralPath $versionFile) {
+  $Version = ((Get-Content -LiteralPath $versionFile -TotalCount 1) -replace '\s','')
+  if (-not $Version) { $Version = '0.0.0' }
+}
 if (-not $Out) { $Out = Join-Path (Split-Path -Parent $SRC) 'build_apps\win' }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -41,7 +47,7 @@ foreach ($f in 'cert.pem', 'key.pem', 'server.log', 'tray.log', 'pcs.json', 'nam
     Remove-Item (Join-Path $dist $f) -ErrorAction SilentlyContinue
 }
 Copy-Item (Join-Path $HERE '使用说明.txt') $dist -Force -ErrorAction SilentlyContinue
-$zip = Join-Path (Split-Path -Parent $SRC) 'downloads\apps\Malink-Windows-x64-2.3.0.zip'
+$zip = Join-Path (Split-Path -Parent $SRC) ("downloads\apps\MALIVE-Windows-x64-{0}.zip" -f $Version)
 New-Item -ItemType Directory -Force -Path (Split-Path $zip) | Out-Null
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $dist -DestinationPath $zip -CompressionLevel Optimal

@@ -1,10 +1,12 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 # Malink Android 呼叫端 APK 构建脚本（不依赖 Gradle / Android Studio）
 # 依赖：JDK 17 + Android SDK（platforms;android-34、build-tools;34.0.0）
 # 用法：powershell -ExecutionPolicy Bypass -File build_android.ps1 [-Sdk C:\...\android-sdk] [-Jdk C:\...\jdk17\jdk-17.x]
 param(
     [string]$Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'C:\Users\Administrator\tools\android-sdk' }),
     [string]$Jdk = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { 'C:\Users\Administrator\tools\jdk17\jdk-17.0.21.1+2' }),
+    [string]$Version = '2.4.1',
+    [int]$VersionCode = 241,
     [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -30,7 +32,7 @@ Write-Host '[1/7] aapt2 编译资源'
 if ($LASTEXITCODE -ne 0) { exit 3 }
 
 Write-Host '[2/7] aapt2 链接清单与资源'
-& "$bt\aapt2.exe" link -o "$work\base.apk" -I $jar --manifest "$P\AndroidManifest.xml" -R "$work\res.zip" --java "$work\gen" --min-sdk-version 24 --target-sdk-version 34 --version-code 230 --version-name 2.3.0 --auto-add-overlay
+& "$bt\aapt2.exe" link -o "$work\base.apk" -I $jar --manifest "$P\AndroidManifest.xml" -R "$work\res.zip" --java "$work\gen" --min-sdk-version 24 --target-sdk-version 34 --version-code $VersionCode --version-name $Version --auto-add-overlay
 if ($LASTEXITCODE -ne 0) { exit 4 }
 
 Write-Host '[3/7] javac 编译 Java 源码'
@@ -60,7 +62,7 @@ if (-not (Test-Path $ks)) {
     New-Item -ItemType Directory -Force -Path (Split-Path $ks) | Out-Null
     & "$Jdk\bin\keytool.exe" -genkeypair -keystore $ks -alias malink -keyalg RSA -keysize 2048 -validity 10000 -storepass malink2026 -keypass malink2026 -dname 'CN=Malink, OU=Malink, O=Malink, C=CN' 2>&1 | Out-Null
 }
-$final = Join-Path $Out 'Malink-Android-2.3.0.apk'
+$final = Join-Path $Out ("MALIVE-Android-{0}.apk" -f $Version)
 if (Test-Path $final) { Remove-Item $final -Force }
 & "$bt\apksigner.bat" sign --ks $ks --ks-key-alias malink --ks-pass 'pass:malink2026' --key-pass 'pass:malink2026' --out $final "$work\aligned.apk"
 if ($LASTEXITCODE -ne 0) { exit 9 }
