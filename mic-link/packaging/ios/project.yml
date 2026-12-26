@@ -1,0 +1,38 @@
+name: Malink
+options:
+  bundleIdPrefix: com.malink
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+targets:
+  Malink:
+    type: application
+    platform: iOS
+    sources:
+      - path: Malink
+        excludes:
+          - Info.plist
+    info:
+      path: Malink/Info.plist
+      properties:
+        CFBundleDisplayName: Malink
+        CFBundleShortVersionString: "2.3.0"
+        CFBundleVersion: "230"
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSMicrophoneUsageDescription: Malink 需要用麦克风采集你的声音，发送给你自己的电脑当无线麦克风。
+        NSCameraUsageDescription: Malink 用相机扫描电脑端二维码来快速配对。
+        NSLocalNetworkUsageDescription: Malink 需要访问局域网内你自己的电脑。
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSBonjourServices:
+          - _malink._tcp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malink.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO

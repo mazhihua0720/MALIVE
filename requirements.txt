@@ -1,0 +1,8 @@
+websockets
+sounddevice
+numpy
+cryptography
+pycaw
+qrcode
+pillow
+imageio-ffmpeg

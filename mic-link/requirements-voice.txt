@@ -1,0 +1,4 @@
+# Optional dependencies for voice_router.py experimental wake-word automation.
+# Core MALIVE audio server does not require these packages.
+pywinauto>=0.6.9
+sherpa-onnx>=2.0.4

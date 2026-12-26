@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Malink · 手机麦克风</title>
+<script>
+if (location.protocol === 'file:') {
+  location.replace('https://192.168.16.100:8443/');
+}
+</script>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0d13;
+    --ink: #e9e4d8;
+    --muted: #8a8f9c;
+    --gold: #d3b078;
+    --gold2: #f0d9a8;
+    --jade: #8fd6b4;
+    --red: #e08573;
+    --line: rgba(255,255,255,.08);
+    --glass: rgba(255,255,255,.045);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--ink);
+    background:
+      radial-gradient(60% 42% at 12% -4%, rgba(211,176,120,.11), transparent 62%),
+      radial-gradient(52% 38% at 88% 104%, rgba(94,140,150,.12), transparent 62%),
+      var(--bg);
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: calc(30px + env(safe-area-inset-top)) 20px calc(26px + env(safe-area-inset-bottom));
+    user-select: none; -webkit-user-select: none;
+  }
+  .overline { font-size: 10px; letter-spacing: .42em; color: var(--muted); text-transform: uppercase; }
+  h1 {
+    margin: 8px 0 4px; font-family: Georgia, "Songti SC", "SimSun", serif;
+    font-size: 36px; font-weight: 600; letter-spacing: .05em;
+    background: linear-gradient(120deg, #f5e3bb, #d3b078 55%, #a8854f);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .sub { color: var(--muted); font-size: 12px; letter-spacing: .18em; margin-bottom: 20px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 4px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; letter-spacing: .06em; padding: 6px 13px; border-radius: 999px;
+    background: var(--glass); border: 1px solid var(--line); color: var(--muted);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  }
+  .chip::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .85; }
+  .chip.ok { color: var(--jade); border-color: rgba(143,214,180,.32); }
+  .chip.bad { color: var(--red); border-color: rgba(224,133,115,.35); }
+  #updBanner {
+    margin: 10px 0 0; padding: 8px 18px; border-radius: 999px; cursor: pointer;
+    border: 1px solid rgba(211,176,120,.6); background: rgba(211,176,120,.14);
+    color: var(--gold2); font-size: 12px; letter-spacing: .1em; font-family: inherit;
+    animation: pulse 1.6s infinite;
+  }
+
+  .stage { position: relative; width: 252px; height: 252px; display: grid; place-items: center; margin: 20px 0 6px; }
+  .stage::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1px solid rgba(211,176,120,.16); }
+  .stage::after { content: ""; position: absolute; inset: 13px; border-radius: 50%; border: 1px dashed rgba(211,176,120,.14); animation: spin 48s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #ptt {
+    position: relative; z-index: 1;
+    width: 204px; height: 204px; border-radius: 50%;
+    border: 1px solid rgba(211,176,120,.45);
+    background: radial-gradient(circle at 32% 28%, #2a3040, #12151d 72%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 18px 44px rgba(0,0,0,.55), 0 0 0 8px rgba(211,176,120,.05);
+    display: grid; place-items: center; padding: 0;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    touch-action: none; transition: transform .08s, box-shadow .2s, border-color .2s;
+  }
+  #ptt.held { transform: scale(.96); border-color: rgba(240,217,168,.85); animation: breath 1.6s ease-in-out infinite; }
+  #ptt.held::after {
+    content: ""; position: absolute; inset: -10px; border-radius: 50%;
+    border: 1px solid rgba(240,217,168,.5); animation: ripple 1.4s ease-out infinite;
+  }
+  #ptt:disabled { opacity: .45; border-color: var(--line); box-shadow: none; }
+  @keyframes breath {
+    0%,100% { box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 12px rgba(211,176,120,.10), 0 0 44px rgba(211,176,120,.28); }
+    50%     { box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 20px rgba(211,176,120,.18), 0 0 84px rgba(211,176,120,.45); }
+  }
+  @keyframes ripple { from { transform: scale(.92); opacity: .8; } to { transform: scale(1.28); opacity: 0; } }
+  #state { margin-top: 10px; font-size: 12px; letter-spacing: .22em; min-height: 18px; color: var(--gold2); }
+
+  .mode {
+    margin-top: 22px; width: 100%; max-width: 340px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px; border-radius: 16px;
+    background: var(--glass); border: 1px solid var(--line);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    font-size: 13px; letter-spacing: .08em;
+  }
+  .switch { position: relative; width: 46px; height: 26px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; border-radius: 999px; background: #2a303c; border: 1px solid var(--line); transition: .2s; }
+  .slider:before {
+    content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%;
+    left: 2px; top: 2px; background: var(--ink); box-shadow: 0 2px 6px rgba(0,0,0,.4); transition: .2s;
+  }
+  .switch input:checked + .slider { background: linear-gradient(120deg, #d3b078, #b28d55); border-color: rgba(240,217,168,.6); }
+  .switch input:checked + .slider:before { transform: translateX(20px); }
+
+  .pcs-label { font-size: 10px; letter-spacing: .3em; color: var(--muted); margin: 20px 0 8px; }
+  .pcs {
+    display: flex; gap: 8px; align-items: center; width: 100%; max-width: 360px;
+    overflow-x: auto; padding: 4px 2px 8px; scrollbar-width: none;
+  }
+  .pcs::-webkit-scrollbar { display: none; }
+  .pc {
+    display: inline-flex; align-items: center; gap: 7px; padding: 8px 16px; flex: none;
+    border-radius: 999px; background: var(--glass); border: 1px solid var(--line);
+    color: var(--muted); font-size: 12px; letter-spacing: .06em; cursor: pointer;
+    font-family: inherit; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: border-color .2s, color .2s, box-shadow .2s, opacity .2s;
+  }
+  .pc .dot { width: 6px; height: 6px; border-radius: 50%; background: #5a6070; flex: none; }
+  .pc.live .dot { background: var(--jade); box-shadow: 0 0 8px rgba(143,214,180,.8); animation: pulse 1.2s infinite; }
+  .pc.off { opacity: .45; }
+  .pc.sel {
+    color: var(--gold2); border-color: rgba(211,176,120,.65);
+    box-shadow: 0 0 0 3px rgba(211,176,120,.12), 0 0 24px rgba(211,176,120,.18);
+  }
+  .pc.add { color: var(--gold); border-style: dashed; border-color: rgba(211,176,120,.4); font-size: 15px; padding: 6px 14px; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+  #helpBtn {
+    margin-top: 14px; padding: 8px 22px; border-radius: 999px; cursor: pointer;
+    background: transparent; border: 1px solid var(--line); color: var(--muted);
+    font-size: 11px; letter-spacing: .2em; font-family: inherit;
+  }
+  #helpBtn .arr { display: inline-block; transition: transform .2s; }
+  #helpBtn.open .arr { transform: rotate(180deg); }
+  #langBtn {
+    margin-top: 10px; padding: 7px 20px; border-radius: 999px; cursor: pointer;
+    background: transparent; border: 1px solid rgba(211,176,120,.35); color: var(--gold);
+    font-size: 11px; letter-spacing: .14em; font-family: inherit;
+  }
+  #hint {
+    display: none; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line);
+    width: 100%; max-width: 340px;
+  }
+  #hint.open { display: block; }
+  .guide { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+  .gmail { font-size: 11.5px; color: var(--muted); letter-spacing: .03em; text-align: center; line-height: 1.6; }
+  .gmail a { color: var(--gold); text-decoration: none; word-break: break-all; }
+  .step { background: #0e1118; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .step img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #0b0d12; }
+  .step .cap {
+    display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+    font-size: 12.5px; color: var(--ink); letter-spacing: .04em; line-height: 1.5; text-align: left;
+  }
+  .step .num {
+    flex: none; width: 21px; height: 21px; border-radius: 50%;
+    background: linear-gradient(120deg, #d3b078, #b28d55); color: #1a1d24;
+    font-weight: 700; font-size: 12px; display: grid; place-items: center;
+  }
+  .mark { margin-top: 16px; font-size: 9px; letter-spacing: .4em; color: rgba(233,228,216,.26); }
+
+  .overlay {
+    position: fixed; inset: 0; z-index: 50; display: none; place-items: center;
+    padding: 16px; background: rgba(5,7,10,.74); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  }
+  .overlay.on { display: grid; }
+  .sheet {
+    width: min(100%, 360px); max-width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto;
+    background: #12151d; border: 1px solid var(--line);
+    border-radius: 20px; padding: 22px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .sheet h2 { margin: 0; font-size: 15px; letter-spacing: .12em; color: var(--gold2); font-weight: 600; }
+  .sheet p { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.8; letter-spacing: .04em; }
+  .sheet label { min-width: 0; font-size: 11px; color: var(--muted); letter-spacing: .1em; display: flex; flex-direction: column; gap: 6px; }
+  .sheet input {
+    display: block; width: 100%; min-width: 0; max-width: 100%;
+    background: #0a0d13; border: 1px solid var(--line); border-radius: 10px;
+    color: var(--ink); font-size: 14px; padding: 10px 12px; font-family: inherit;
+    user-select: text; -webkit-user-select: text; outline: none;
+  }
+  .sheet input:focus { border-color: rgba(211,176,120,.5); }
+  .row2 { display: flex; gap: 10px; width: 100%; }
+  .row2 label { flex: 1 1 0; min-width: 0; }
+  .row2 label:first-child { flex: 1.7 1 0; }
+  @media (max-width: 340px) {
+    .sheet { padding: 18px 16px; }
+    .row2 { gap: 8px; }
+  }
+  .btns { display: flex; gap: 10px; align-items: center; }
+  .btn {
+    flex: 1; padding: 11px 0; border-radius: 12px; cursor: pointer; font-family: inherit;
+    font-size: 13px; letter-spacing: .12em; border: 1px solid var(--line);
+    background: var(--glass); color: var(--muted);
+  }
+  .btn.gold { background: linear-gradient(120deg, #d3b078, #b28d55); color: #1a1d24; border: none; font-weight: 600; }
+  #scanVideo { width: 100%; border-radius: 14px; background: #000; aspect-ratio: 1; object-fit: cover; }
+  .scanframe { position: relative; }
+  .scanframe::after {
+    content: ""; position: absolute; inset: 12%; border: 2px solid rgba(211,176,120,.75);
+    border-radius: 14px; pointer-events: none;
+  }
+  .link { background: none; border: none; color: var(--gold); font-size: 11.5px; letter-spacing: .08em; cursor: pointer; font-family: inherit; padding: 0; }
+  .tabs { display: flex; gap: 6px; padding: 4px; border-radius: 12px; background: #0a0d13; border: 1px solid var(--line); width: 100%; }
+  .tabs .tab {
+    flex: 1 1 0; min-width: 0; padding: 9px 4px; border-radius: 9px; border: none; background: transparent;
+    color: var(--muted); font-family: inherit; font-size: 12px; letter-spacing: .06em; cursor: pointer;
+  }
+  .tabs .tab.on {
+    background: linear-gradient(120deg, rgba(211,176,120,.24), rgba(211,176,120,.12));
+    color: var(--gold2); box-shadow: inset 0 0 0 1px rgba(211,176,120,.45);
+  }
+  .pane { display: none; flex-direction: column; gap: 12px; width: 100%; min-width: 0; }
+  .pane.on { display: flex; }
+  .sheet .link { align-self: center; text-align: center; }
+  .btns > .link { flex: none; }
+  #toast {
+    position: fixed; left: 50%; bottom: calc(30px + env(safe-area-inset-bottom)); z-index: 60;
+    transform: translateX(-50%) translateY(16px); opacity: 0; pointer-events: none;
+    padding: 10px 22px; border-radius: 999px; background: rgba(18,21,29,.94);
+    border: 1px solid rgba(211,176,120,.55); color: var(--gold2);
+    font-size: 12px; letter-spacing: .08em; transition: .25s;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    max-width: 86vw; text-align: center;
+  }
+  #toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+  <div class="overline">Wireless Microphone</div>
+  <h1>Malink</h1>
+  <div class="sub" data-i18n="sub">手机就是电脑的无线麦克风</div>
+  <div class="chips">
+    <span class="chip" id="cConn">未连接</span>
+    <span class="chip" id="cRtt">延迟 --</span>
+    <span class="chip" id="cMic">麦克风未开</span>
+  </div>
+  <button id="updBanner" type="button" hidden></button>
+
+  <div class="stage">
+    <button id="ptt" disabled aria-label="按住说话">
+      <svg width="84" height="84" viewBox="0 0 24 24" fill="none" stroke="#e6c88a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none">
+        <rect x="9" y="2" width="6" height="12" rx="3"/>
+        <path d="M5 10v1a7 7 0 0 0 14 0v-1"/>
+        <line x1="12" y1="18" x2="12" y2="22"/>
+      </svg>
+    </button>
+  </div>
+  <div id="state"></div>
+
+  <div class="mode">
+    <span data-i18n="mode">常开模式 · 一直收音</span>
+    <label class="switch">
+      <input type="checkbox" id="always">
+      <span class="slider"></span>
+    </label>
+  </div>
+
+  <div class="pcs-label" data-i18n="pcs_label">接收电脑 · 点按切换</div>
+  <div class="pcs" id="pcs"></div>
+
+  <button id="helpBtn" type="button">使用帮助 <span class="arr">▾</span></button>
+  <div id="hint"></div>
+  <button id="langBtn" type="button" aria-label="Switch language">English</button>
+  <div class="mark">MALINK · STUDIO</div>
+  <div id="toast" role="status"></div>
+
+  <div class="overlay" id="ovAdd">
+    <div class="sheet">
+      <h2 data-i18n="add_title">添加电脑</h2>
+      <div class="tabs" role="tablist">
+        <button class="tab on" id="tabScan" type="button" role="tab" data-i18n="tab_scan">扫码添加</button>
+        <button class="tab" id="tabManual" type="button" role="tab" data-i18n="tab_manual">IP / 端口添加</button>
+      </div>
+      <div class="pane on" id="paneScan">
+        <div class="scanframe"><video id="scanVideo" muted playsinline></video></div>
+        <p data-i18n="scan_tip">先点电脑右下角 Malink 托盘图标弹出二维码，手机对准它即可自动添加</p>
+        <div class="btns">
+          <button class="btn" id="scanCancel" type="button" data-i18n="cancel">取消</button>
+          <button class="link" id="scanManual" type="button" data-i18n="manual">改用 IP 地址添加</button>
+        </div>
+      </div>
+      <div class="pane" id="paneManual">
+        <label><span data-i18n="lbl_name">电脑名称</span><input id="addName" maxlength="16" data-i18n-ph="ph_name" placeholder="如：剪辑电脑"></label>
+        <div class="row2">
+          <label><span data-i18n="lbl_ip">IP 地址</span><input id="addIp" inputmode="decimal" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="192.168.16.x"></label>
+          <label><span data-i18n="lbl_port">端口</span><input id="addPort" inputmode="numeric" autocomplete="off" placeholder="8443"></label>
+        </div>
+        <div class="btns">
+          <button class="btn" id="addCancel" type="button" data-i18n="cancel">取消</button>
+          <button class="btn gold" id="addOk" type="button" data-i18n="add_ok">添加</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script src="/jsqr.js?v=2"></script>
+<script>
+(() => {
+  const ptt = document.getElementById('ptt');
+  const cConn = document.getElementById('cConn');
+  const cRtt = document.getElementById('cRtt');
+  const cMic = document.getElementById('cMic');
+  const stateEl = document.getElementById('state');
+  const alwaysEl = document.getElementById('always');
+
+  /* ---- 中英双语：IP 归属自动识别 + 手动切换（手动优先并持久化） ---- */
+  const I18N = {
+    zh: {
+      title: 'Malink · 手机麦克风', sub: '手机就是电脑的无线麦克风',
+      conn_off: '未连接', conn_on: '已连接电脑', conn_bad: '已断开',
+      rtt: '延迟', rtt_none: '延迟 --',
+      mic_off: '麦克风未开', mic_on: '麦克风已开', mic_rel: '麦克风已释放',
+      mic_denied: '麦克风被拒绝', mic_taken: '麦克风被系统占用',
+      hold: '按住说话', mode: '常开模式 · 一直收音', pcs_label: '接收电脑 · 点按切换',
+      help: '使用帮助', self: '（本机）', add_aria: '扫码添加电脑',
+      mail: '作者邮箱：',
+      step1: '点大按钮，允许麦克风',
+      step2: '按住说话，松开即停（或开常开）',
+      step3: '点电脑右下角托盘图标，弹出二维码',
+      step4: '手机点 ＋ → 扫码添加',
+      step5: '电脑软件里麦克风选 CABLE Output',
+      scan_title: '扫码添加电脑', scan_tip: '先点电脑右下角 Malink 托盘图标弹出二维码，手机对准它即可自动添加',
+      tab_scan: '扫码添加', tab_manual: 'IP / 端口添加', scan_fail: '摄像头不可用，请改用 IP 地址添加',
+      cancel: '取消', manual: '改用 IP 地址添加', add_title: '添加电脑',
+      lbl_name: '电脑名称', lbl_ip: 'IP 地址', lbl_port: '端口',
+      ph_name: '如：剪辑电脑', add_ok: '添加',
+      st_conn: '连接电脑中…', st_tap: '点大按钮开启麦克风', st_talk: '● 正在说话…',
+      st_always: '● 常开收音中', st_ready: '就绪 · 麦克风已释放',
+      st_permit: '请允许麦克风权限后刷新页面', upd: '发现新版本 · 点按刷新',
+      addedSwitch: '已添加并切换：{p}'
+    },
+    en: {
+      title: 'Malink · Phone Microphone', sub: 'Your phone is a wireless mic for your PC',
+      conn_off: 'Not connected', conn_on: 'PC connected', conn_bad: 'Disconnected',
+      rtt: 'Latency', rtt_none: 'Latency --',
+      mic_off: 'Mic off', mic_on: 'Mic on', mic_rel: 'Mic released',
+      mic_denied: 'Mic denied', mic_taken: 'Mic taken by system',
+      hold: 'Hold to talk', mode: 'Always-on · keep listening', pcs_label: 'Receiving PC · tap to switch',
+      help: 'Help', self: ' (this PC)', add_aria: 'Scan to add a PC',
+      mail: 'Author email: ',
+      step1: 'Tap the big button, allow the mic',
+      step2: 'Hold to talk, release to stop',
+      step3: 'Click the tray icon at bottom-right for the QR',
+      step4: 'Tap ＋ → scan the QR',
+      step5: 'Pick CABLE Output as the mic in your PC app',
+      scan_title: 'Scan to add a PC', scan_tip: 'Open the QR from the Malink tray icon (bottom-right of the PC), then point your phone at it',
+      tab_scan: 'Scan QR', tab_manual: 'IP / Port', scan_fail: 'Camera unavailable — add by IP address instead',
+      cancel: 'Cancel', manual: 'Use IP address instead', add_title: 'Add a PC',
+      lbl_name: 'PC name', lbl_ip: 'IP address', lbl_port: 'Port',
+      ph_name: 'e.g. Editing PC', add_ok: 'Add',
+      st_conn: 'Connecting to PC…', st_tap: 'Tap the big button to start the mic', st_talk: '● Talking…',
+      st_always: '● Always-on listening', st_ready: 'Ready · mic released',
+      st_permit: 'Allow microphone access, then reload', upd: 'New version · tap to reload',
+      addedSwitch: 'Added & switched: {p}'
+    }
+  };
+  let lang = localStorage.getItem('malink_lang') || '';
+  let langLocked = !!lang;
+  function guessLang() { return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'; }
+  if (!lang) lang = guessLang();
+  function t(k, p) {
+    let s = (I18N[lang] || I18N.zh)[k] || k;
+    if (p) for (const key in p) s = s.replace('{' + key + '}', p[key]);
+    return s;
+  }
+  const HELP_IMG = ['/help/step1.png', '/help/step2.png', '/help/step3.png', '/help/step4.png', '/help/step5.png'];
+  function renderHelp() {
+    const el = document.getElementById('hint');
+    const mail = 'mazhihua0720@gmail.com';
+    let html = '<div class="guide"><div class="gmail">' + t('mail') + '<a href="mailto:' + mail + '">' + mail + '</a></div>';
+    for (let i = 0; i < HELP_IMG.length; i++) {
+      html += '<div class="step"><img src="' + HELP_IMG[i] + '" alt=""><div class="cap"><span class="num">' + (i + 1) + '</span><span>' + t('step' + (i + 1)) + '</span></div></div>';
+    }
+    el.innerHTML = html + '</div>';
+  }
+  function applyLang() {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.title = t('title');
+    document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.getAttribute('data-i18n')); });
+    document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.getAttribute('data-i18n-ph')); });
+    renderHelp();
+    const hb = document.getElementById('helpBtn');
+    hb.innerHTML = t('help') + ' <span class="arr">▾</span>';
+    document.getElementById('langBtn').textContent = lang === 'zh' ? 'English' : '中文';
+    if (updShown) document.getElementById('updBanner').textContent = t('upd');
+    ptt.setAttribute('aria-label', t('hold'));
+    if (!cConn._k) setChip(cConn, 'conn_off', '');
+    if (!cRtt._k) setChip(cRtt, 'rtt', null, null);
+    if (!cMic._k) setChip(cMic, 'mic_off', '');
+    [cConn, cRtt, cMic].forEach(el => setChip(el, el._k, el._cls, el._v));
+    refresh();
+    loadPcs();
+  }
+
+  let ws = null, wsOk = false;
+  const PAGE_BUILD = 20261230;
+  let updShown = false;
+  function showUpd() {
+    updShown = true;
+    const b = document.getElementById('updBanner');
+    b.hidden = false;
+    b.textContent = t('upd');
+  }
+  setInterval(async () => {
+    try {
+      const d = await (await fetch('/api/version', {cache: 'no-store', signal: AbortSignal.timeout(5000)})).json();
+      if ((d.page_build || 0) > PAGE_BUILD) showUpd();
+    } catch(e){}
+  }, 30000);
+  document.getElementById('updBanner').addEventListener('click', () => location.reload());
+  let ctx = null, node = null, src = null, micStream = null;
+  let micReady = false, held = false, always = false, pressed = false;
+  let wakeLock = null, micRetry = 0;
+  let encoder = null, ring = new Float32Array(0), seq = 0, usClock = 0;
+  let OPUS_OK = false, lastRtt = 0, goodStreak = 0;
+  const BIT_LADDER = [64000, 48000, 32000, 24000, 16000];
+  let bitIdx = 2, bitrate = BIT_LADDER[bitIdx];
+
+  /* 能力探测：支持 WebCodecs Opus 走高保真低码率通道，否则回退 PCM */
+  if (window.AudioEncoder && AudioEncoder.isConfigSupported) {
+    AudioEncoder.isConfigSupported({codec:'opus', sampleRate:48000, numberOfChannels:1, bitrate:32000})
+      .then(s => { OPUS_OK = !!s.supported; }).catch(() => {});
+  }
+  function opusCfg() {
+    return {codec:'opus', sampleRate:48000, numberOfChannels:1, bitrate,
+            opus:{application:'voip', complexity:10, frameDuration:20000, inbandFEC:true}};
+  }
+
+  function setChip(el, key, cls, val) {
+    el._k = key; el._cls = cls; el._v = val;
+    el.textContent = key === 'rtt' ? (val == null ? t('rtt_none') : t('rtt') + ' ' + val + ' ms') : t(key);
+    el.className = 'chip' + (cls ? ' ' + cls : '');
+  }
+  function sending() { return micReady && wsOk && (held || always); }
+  function refresh() {
+    ptt.disabled = !wsOk || always;
+    ptt.classList.toggle('held', sending());
+    if (!wsOk) stateEl.textContent = t('st_conn');
+    else if (!micReady) stateEl.textContent = t('st_tap');
+    else if (sending()) stateEl.textContent = (always ? t('st_always') : t('st_talk')) + (OPUS_OK ? ' · Opus ' + Math.round(bitrate/1000) + 'k' : '');
+    else stateEl.textContent = t('st_ready');
+  }
+
+  function connect() {
+    ws = new WebSocket('wss://' + location.host);
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      wsOk = true; setChip(cConn, 'conn_on', 'ok');
+      send({type:'hello', codec: OPUS_OK ? 'opus' : 'pcm', rate: OPUS_OK ? 48000 : 16000});
+      send({type:'mode', mode: always ? 'always':'ptt'});
+      send({type:'geo'});
+      /* 断线重连时如果手指还按着（或按下时还没连上），补发 ptt_start，否则只发音频帧不会出声 */
+      if (held && !always) send({type:'ptt_start'});
+      refresh();
+    };
+    ws.onclose = () => { wsOk = false; setChip(cConn, 'conn_bad', 'bad'); setChip(cRtt, 'rtt', null, null); refresh(); setTimeout(connect, 1500); };
+    ws.onerror = () => { try { ws.close(); } catch(e){} };
+    ws.onmessage = (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.type === 'pong') { lastRtt = Date.now() - d.t; setChip(cRtt, 'rtt', 'ok', lastRtt); }
+        if (d.type === 'geo' && !langLocked) {
+          lang = d.cc === 'CN' ? 'zh' : (d.cc ? 'en' : guessLang());
+          applyLang();
+        }
+      } catch(e){}
+    };
+  }
+  function send(obj) { if (wsOk) ws.send(JSON.stringify(obj)); }
+  setInterval(() => send({type:'ping', t: Date.now()}), 2000);
+
+  /* 弱网自适应：RTT 高/发送积压 → 降码率；持续顺畅 → 升码率 */
+  setInterval(() => {
+    if (!encoder || !sending()) return;
+    const buf = ws ? ws.bufferedAmount : 0;
+    if (lastRtt > 250 || buf > 64*1024) { bitIdx = Math.min(BIT_LADDER.length-1, bitIdx+1); goodStreak = 0; }
+    else if (lastRtt < 120 && buf < 8*1024) { goodStreak++; if (goodStreak >= 3 && bitIdx > 0) { bitIdx--; goodStreak = 0; } }
+    else goodStreak = 0;
+    bitrate = BIT_LADDER[bitIdx];
+    try { encoder.configure(opusCfg()); } catch(e){}
+    refresh();
+  }, 2000);
+
+  /* 48k 浮点累积成 20ms Opus 帧 */
+  function pushF32(f32) {
+    const merged = new Float32Array(ring.length + f32.length);
+    merged.set(ring); merged.set(f32, ring.length);
+    let off = 0;
+    while (merged.length - off >= 960) {
+      const frame = merged.slice(off, off+960); off += 960;
+      const ad = new AudioData({format:'f32', sampleRate:48000, numberOfFrames:960,
+                                numberOfChannels:1, timestamp:usClock, data:frame});
+      usClock += 20000;
+      try { encoder.encode(ad); } catch(e){}
+      ad.close();
+    }
+    ring = merged.slice(off);
+  }
+
+  async function initMic() {
+    if (micReady) return true;
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      micStream.getTracks().forEach(t => {
+        t.onended = () => {           /* 来电/微信电话抢麦：立即让出并提示 */
+          teardownMic();
+          setChip(cMic, 'mic_taken', 'bad');
+          scheduleMicRetry();
+        };
+      });
+      ctx = new (window.AudioContext || window.webkitAudioContext)(
+        OPUS_OK ? {sampleRate: 48000, latencyHint: 'interactive'} : {latencyHint: 'interactive'});
+      if (ctx.state === 'suspended') await ctx.resume();
+      src = ctx.createMediaStreamSource(micStream);
+      node = ctx.createScriptProcessor(OPUS_OK ? 2048 : 4096, 1, 1);
+      if (OPUS_OK) {
+        usClock = 0; ring = new Float32Array(0);   /* seq 跨按压连续，配合服务端热备管道 */
+        encoder = new AudioEncoder({
+          output: (chunk) => {
+            const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b);
+            const pkt = new Uint8Array(4 + b.length);
+            new DataView(pkt.buffer).setUint32(0, seq++, true);
+            pkt.set(b, 4);
+            /* 积压超阈值丢最旧保实时：序号缺口由服务端丢包隐藏补 */
+            if (wsOk && ws.bufferedAmount < 128*1024) ws.send(pkt.buffer);
+          },
+          error: () => {}
+        });
+        encoder.configure(opusCfg());
+        node.onaudioprocess = (e) => { if (sending()) pushF32(e.inputBuffer.getChannelData(0)); };
+      } else {
+        node.onaudioprocess = (e) => {
+          if (!sending()) return;
+          const f32 = downsample(e.inputBuffer.getChannelData(0), ctx.sampleRate, 16000);
+          const i16 = new Int16Array(f32.length);
+          for (let i = 0; i < f32.length; i++) {
+            let s = Math.max(-1, Math.min(1, f32[i]));
+            i16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+          }
+          if (wsOk && ws.bufferedAmount < 256*1024) ws.send(i16.buffer);
+        };
+      }
+      src.connect(node); node.connect(ctx.destination);
+      micReady = true;
+      setChip(cMic, 'mic_on', 'ok');
+      try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch(e){}
+      refresh();
+      return true;
+    } catch (err) {
+      setChip(cMic, 'mic_denied', 'bad');
+      stateEl.textContent = t('st_permit');
+      return false;
+    }
+  }
+
+  /* 用完即释放：停轨道+关AudioContext+清缓冲+释放锁屏，不抢麦 */
+  function teardownMic() {
+    micReady = false;
+    if (node) { try { node.disconnect(); } catch(e){} node = null; }
+    if (src) { try { src.disconnect(); } catch(e){} src = null; }
+    if (micStream) { micStream.getTracks().forEach(t => { t.onended = null; t.stop(); }); micStream = null; }
+    if (encoder) { try { encoder.close(); } catch(e){} encoder = null; }
+    ring = new Float32Array(0);
+    if (ctx) { try { ctx.close(); } catch(e){} ctx = null; }
+    if (wakeLock) { try { wakeLock.release(); } catch(e){} wakeLock = null; }
+    setChip(cMic, 'mic_rel', '');
+    refresh();
+  }
+  function scheduleMicRetry() {
+    clearTimeout(micRetry);
+    if (!always) return;
+    micRetry = setTimeout(async () => {
+      if (always && !micReady) {
+        if (await initMic()) send({type:'mode', mode:'always'});
+        else scheduleMicRetry();
+      }
+    }, 2000);
+  }
+
+  function downsample(buf, from, to) {
+    if (from === to) return buf;
+    const ratio = from / to, len = Math.floor(buf.length / ratio);
+    const out = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      const pos = i * ratio, i0 = Math.floor(pos), i1 = Math.min(i0 + 1, buf.length - 1), f = pos - i0;
+      out[i] = buf[i0] * (1 - f) + buf[i1] * f;
+    }
+    return out;
+  }
+
+  async function press(ev) {
+    ev.preventDefault();
+    if (always) return;
+    pressed = true;
+    if (!(await initMic())) { pressed = false; return; }
+    if (ctx && ctx.state === 'suspended') await ctx.resume();
+    if (!pressed) return;
+    held = true;
+    send({type:'ptt_start'});
+    if (navigator.vibrate) navigator.vibrate(30);
+    refresh();
+  }
+  function release(ev) {
+    if (ev) ev.preventDefault();
+    pressed = false;
+    if (!held) return;
+    held = false;
+    send({type:'ptt_stop'});
+    teardownMic();
+    refresh();
+  }
+
+  ptt.addEventListener('pointerdown', press);
+  ptt.addEventListener('pointerup', release);
+  ptt.addEventListener('pointercancel', release);
+  ptt.addEventListener('pointerleave', release);
+  ptt.addEventListener('contextmenu', e => e.preventDefault());
+  window.addEventListener('blur', () => release());
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { release(); if (always) teardownMic(); }
+    else if (always && !micReady) initMic().then(ok => { if (ok) send({type:'mode', mode:'always'}); });
+  });
+
+  alwaysEl.addEventListener('change', async () => {
+    if (alwaysEl.checked && !(await initMic())) { alwaysEl.checked = false; return; }
+    always = alwaysEl.checked;
+    held = false;
+    send({type:'mode', mode: always ? 'always' : 'ptt'});
+    if (!always) teardownMic();
+    refresh();
+  });
+
+  /* ---- 接收电脑切换条 + 扫码添加 ---- */
+  const pcsEl = document.getElementById('pcs');
+  async function loadPcs() {
+    try {
+      const r = await fetch('/api/pcs', {cache: 'no-store'});
+      const d = await r.json();
+      pcsEl.innerHTML = '';
+      d.pcs.forEach(p => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pc' + (p.id === d.target ? ' sel' : '') + (p.live ? ' live' : '') + (p.online ? '' : ' off');
+        const dot = document.createElement('span'); dot.className = 'dot';
+        const tx = document.createElement('span');
+        tx.textContent = p.name + (p.self ? t('self') : '');
+        b.append(dot, tx);
+        b.addEventListener('click', async () => {
+          try { await fetch('/api/select?id=' + encodeURIComponent(p.id), {cache: 'no-store'}); } catch(e){}
+          loadPcs();
+        });
+        pcsEl.appendChild(b);
+      });
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'pc add';
+      add.textContent = '＋';
+      add.setAttribute('aria-label', t('add_aria'));
+      add.addEventListener('click', openScan);
+      pcsEl.appendChild(add);
+    } catch(e){}
+  }
+  loadPcs();
+  setInterval(loadPcs, 3000);
+
+  const ovAdd = document.getElementById('ovAdd');
+  const paneScan = document.getElementById('paneScan');
+  const paneManual = document.getElementById('paneManual');
+  const tabScan = document.getElementById('tabScan');
+  const tabManual = document.getElementById('tabManual');
+  const vid = document.getElementById('scanVideo');
+  const addName = document.getElementById('addName');
+  const addIp = document.getElementById('addIp');
+  const addPort = document.getElementById('addPort');
+  let scanStream = null, scanRAF = 0, scanStarting = false, addMode = 'scan';
+  const scanCanvas = document.createElement('canvas');
+  const sctx = scanCanvas.getContext('2d', {willReadFrequently: true});
+
+  function setTab(mode) {
+    addMode = mode === 'manual' ? 'manual' : 'scan';
+    const scan = addMode === 'scan';
+    tabScan.classList.toggle('on', scan);
+    tabManual.classList.toggle('on', !scan);
+    tabScan.setAttribute('aria-selected', scan ? 'true' : 'false');
+    tabManual.setAttribute('aria-selected', scan ? 'false' : 'true');
+    paneScan.classList.toggle('on', scan);
+    paneManual.classList.toggle('on', !scan);
+    if (scan) startScan(); else stopScan();
+  }
+  function openAdd(name, ip, port, mode) {
+    addName.value = name || '';
+    addIp.value = ip || '';
+    addPort.value = port || '8443';
+    ovAdd.classList.add('on');
+    setTab(mode || 'manual');
+    if ((mode || 'manual') === 'manual') setTimeout(() => addName.focus(), 80);
+  }
+  function closeAdd() { stopScan(); ovAdd.classList.remove('on'); }
+
+  async function openScan() { openAdd('', '', '', 'scan'); }
+  async function startScan() {
+    if (scanStream || scanStarting) return;
+    scanStarting = true;
+    try {
+      if (typeof window.jsQR === 'undefined') {
+        try { const src = await fetch('/jsqr.js?v=2', {cache:'no-store'}).then(r => r.text()); (0, eval)(src); } catch(e) {}
+      }
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: {ideal: 1280}, height: {ideal: 720} }
+      });
+      if (addMode !== 'scan' || !ovAdd.classList.contains('on')) { s.getTracks().forEach(t => t.stop()); return; }
+      scanStream = s;
+      vid.srcObject = s;
+      await vid.play();
+      tick();
+    } catch(e) {
+      stopScan();
+      if (ovAdd.classList.contains('on') && addMode === 'scan') { setTab('manual'); toast(t('scan_fail')); }
+    } finally { scanStarting = false; }
+  }
+  function stopScan() {
+    cancelAnimationFrame(scanRAF);
+    if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
+    vid.srcObject = null;
+  }
+  function tick() {
+    if (vid.readyState === vid.HAVE_ENOUGH_DATA && window.jsQR) {
+      scanCanvas.width = vid.videoWidth;
+      scanCanvas.height = vid.videoHeight;
+      sctx.drawImage(vid, 0, 0);
+      const img = sctx.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
+      const code = jsQR(img.data, img.width, img.height, {inversionAttempts: 'dontInvert'});
+      if (code && code.data) { handleScan(code.data); return; }
+    }
+    scanRAF = requestAnimationFrame(tick);
+  }
+  function handleScan(text) {
+    stopScan();
+    let name = '', ip = '', port = '8443';
+    try {
+      const d = JSON.parse(text);
+      if (d && d.malink) { name = d.name || ''; ip = d.ip || ''; port = String(d.port || 8443); }
+    } catch(e) {
+      const m = text.match(/https?:\/\/([\d.]+):(\d+)/);
+      if (m) { ip = m[1]; port = m[2]; }
+    }
+    if (name && ip) addAndSwitch(name, ip, port);   /* 扫完即添加：名称随码带入，一步到位 */
+    else openAdd(name, ip, port, 'manual');
+  }
+  async function addAndSwitch(name, ip, port) {
+    try {
+      const r = await fetch('/api/add?name=' + encodeURIComponent(name) + '&ip=' + encodeURIComponent(ip) + '&port=' + encodeURIComponent(port), {cache: 'no-store'});
+      const d = await r.json();
+      if (!d.ok) throw 0;
+      const list = await (await fetch('/api/pcs', {cache: 'no-store'})).json();
+      const hit = (list.pcs || []).find(p => p.ip === ip && String(p.port) === String(port));
+      if (hit) await fetch('/api/select?id=' + encodeURIComponent(hit.id), {cache: 'no-store'});
+      loadPcs();
+      closeAdd();
+      toast(t('addedSwitch', {p: name}));
+    } catch(e) { openAdd(name, ip, port, 'manual'); }
+  }
+  window.__mlScan = handleScan;   /* 联调钩子：模拟扫码结果 */
+  let toastTimer = 0;
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('on'), 2600);
+  }
+  tabScan.addEventListener('click', () => { if (addMode !== 'scan') setTab('scan'); });
+  tabManual.addEventListener('click', () => { if (addMode !== 'manual') setTab('manual'); });
+  document.getElementById('scanCancel').addEventListener('click', closeAdd);
+  document.getElementById('scanManual').addEventListener('click', () => setTab('manual'));
+  document.getElementById('addCancel').addEventListener('click', closeAdd);
+  document.getElementById('addOk').addEventListener('click', async () => {
+    const name = addName.value.trim(), ip = addIp.value.trim(), port = addPort.value.trim() || '8443';
+    if (!name || !ip) { addName.focus(); return; }
+    try {
+      await fetch('/api/add?name=' + encodeURIComponent(name) + '&ip=' + encodeURIComponent(ip) + '&port=' + encodeURIComponent(port), {cache: 'no-store'});
+    } catch(e){}
+    closeAdd();
+    loadPcs();
+  });
+
+  const helpBtn = document.getElementById('helpBtn');
+  const hintEl = document.getElementById('hint');
+  helpBtn.addEventListener('click', () => {
+    hintEl.classList.toggle('open');
+    helpBtn.classList.toggle('open');
+  });
+  document.getElementById('langBtn').addEventListener('click', () => {
+    lang = lang === 'zh' ? 'en' : 'zh';
+    langLocked = true;
+    localStorage.setItem('malink_lang', lang);
+    applyLang();
+  });
+
+  connect();
+  applyLang();
+})();
+</script>
+</body>
+</html>

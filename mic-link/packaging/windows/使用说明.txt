@@ -1,0 +1,27 @@
+Malink 电脑端 v2.3.0（Windows 接收端）
+==========================================
+作用：电脑当"无线麦克风接收端"——手机 APP 说话，声音进入 VB-Cable 虚拟声卡，
+      任何 AI 软件里把麦克风选成 "CABLE Output (VB-Audio Virtual Cable)" 即可。
+
+一、首次使用（3 步）
+1. 安装虚拟声卡（只需一次）：运行 VBCABLE_Setup_x64.exe → 点 "Install Driver" → 重启电脑。
+   （驱动包在网盘/群文件的 VBCABLE_Pack46.zip 里，也可到 vb-audio.com 官方下载）
+2. 双击本目录里的 Malink.exe。右下角托盘出现金色麦克风图标，
+   同时弹出"二维码窗口"（没弹就左键点一下托盘图标）。
+3. 手机打开 Malink APP → 点底部 ＋ → 扫这个二维码（或手动填 电脑IP:8443）→ 添加并切到本台电脑。
+
+二、状态确认
+- 托盘图标右键：显示二维码 / 打开手机页面（浏览器里可看当前音频统计）/ 退出。
+- 日志：同目录下 server.log（服务日志）、tray.log（托盘日志）。
+
+三、系统要求
+- Windows 10 / 11 / Server 2016 及以上：直接双击 Malink.exe。
+- Windows 7 SP1 / 8 / 8.1 / Server 2008R2~2012R2：本包为 Python 3.13 构建，旧系统请改用
+  源码版 install_client.ps1（见仓库 mic-link 目录），旧系统仅过语法检查，未实机验证。
+
+四、常见问题
+- 手机打不开：确认手机和电脑在同一 Wi-Fi；Windows 防火墙放行 Malink.exe 的 8443 端口。
+- 没声音：检查 AI 软件麦克风是否选 "CABLE Output"，系统音量里 CABLE Input 是否被静音。
+- 手机APP安装：见 Android APK（Malink.apk）与 iOS 说明。
+
+版本 2.3.0 · 作者邮箱：mazhihua0720@gmail.com

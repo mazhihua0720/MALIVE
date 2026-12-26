@@ -1,0 +1,11 @@
+# 可选依赖：pip install -r requirements-macos.txt
+# （PyInstaller 由 build_mac.sh 单独安装）
+pillow
+PySide6-Essentials>=6.6
+pystray
+numpy
+sounddevice
+websockets
+cryptography
+qrcode
+imageio-ffmpeg
