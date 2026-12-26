@@ -1,0 +1,20 @@
+{
+  "apps": {
+    "doubao": {
+      "action": "mic",
+      "mic": ["frac", 0.4716, 0.9485]
+    },
+    "my_ai_tool": {
+      "name": "我的 AI 工具",
+      "procs": ["mytool.exe"],
+      "title_kw": ["My AI Tool"],
+      "start_names": ["My AI Tool"],
+      "launch": "shell:AppsFolder\\Example.App",
+      "action": "dictation",
+      "dictation": "win_h"
+    }
+  },
+  "keymap": {
+    "我的工具": "my_ai_tool"
+  }
+}

@@ -133,8 +133,33 @@ MALIVE/
 如果要启用实验性语音调度器，还需要额外安装桌面自动化和本地语音识别依赖，并自行下载对应 KWS 模型：
 
 ```powershell
-python -m pip install pywinauto sherpa-onnx
+python -m pip install -r mic-link/requirements-voice.txt
 ```
+
+Windows 语音调度器常用命令：
+
+```powershell
+cd mic-link
+
+# 查看已配置应用、窗口状态和启动入口
+python voice_router.py --list --discover
+
+# 立即测试某个动作，例如聚焦终端并发送 Win+H 听写
+python voice_router.py --test terminal
+
+# 校准图形界面应用的麦克风按钮：倒计时内把鼠标移到按钮上，不要点击
+python voice_router.py --calibrate doubao --seconds 8
+
+# 正式常驻监听
+pythonw voice_router.py
+```
+
+当前适配思路分为两类：
+
+- **图形客户端**（豆包、千问、WorkBuddy 等）：启动/置前窗口后点击麦克风按钮；按钮位置可通过 `--calibrate` 写入 `voice_apps.json`。
+- **终端和输入框类工具**（Codex、Claude Code、PowerShell、VS Code、Cursor 等）：这类界面通常没有统一麦克风按钮，因此聚焦后发送 Windows `Win+H` 系统听写，把语音转成文字输入当前光标位置。
+
+唤醒词在 `voice_keywords.txt` 中维护，应用映射和自定义坐标在 `voice_apps.json` 中覆盖。桌面客户端改版、管理员权限窗口、系统听写语言和麦克风隐私设置都可能影响自动化结果；它是辅助功能，不承诺所有第三方版本永久兼容。
 
 ## 网络与部署建议
 

@@ -15,9 +15,12 @@ Malink 语音调度器（voice_router.py）
 模型：sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01
       默认放在 C:\\Users\\Administrator\\tools\\kws\\ 下，可用环境变量 MALINK_KWS_DIR 覆盖
 """
+import argparse
 import ctypes
+import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -31,6 +34,11 @@ import sounddevice as sd
 BASE = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE, "voice_router.log")
 KW_FILE = os.path.join(BASE, "voice_keywords.txt")
+USER_APPS_FILE = os.path.join(BASE, "voice_apps.json")
+DISCOVERY_CACHE = os.path.join(
+    os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+    "MALIVE", "start_apps_cache.json",
+)
 DEFAULT_KWS_DIR = r"C:\Users\Administrator\tools\kws\sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"
 KWS_DIR = os.environ.get("MALINK_KWS_DIR") or DEFAULT_KWS_DIR
 
@@ -53,44 +61,163 @@ _sh.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
 log.addHandler(_sh)
 
 # ---------------------------------------------------------------- 应用配置
+# action:
+#   mic       —— 置前后点击应用自己的麦克风/语音按钮
+#   dictation —— 置前后发送系统听写快捷键（适合终端、CLI、无麦克风按钮的输入框）
 # mic: ("frac", x, y) 相对窗口矩形比例；("uia", 右缩进, 底缩进) 依据豆包输入容器定位
-APPS = {
+DEFAULT_APPS = {
     "doubao": {
         "name": "豆包",
-        "procs": {"doubao.exe"},
-        "title_kw": ("豆包", ""),
+        "procs": ["doubao.exe"],
+        "title_kw": ["豆包"],
+        "start_names": ["豆包", "Doubao"],
         "launch": r"shell:AppsFolder\Doubao.ChatApp",
-        "mic": ("uia", 30, 24),
-        "fallback_frac": (0.4716, 0.9485),
+        "action": "mic",
+        "mic": ["uia", 30, 24],
+        "fallback_frac": [0.4716, 0.9485],
+        "verified": "partial",
     },
     "qianwen": {
         "name": "千问",
-        "procs": {"qianwen.exe"},
-        "title_kw": ("千问", "Qianwen", "通义"),
+        "procs": ["qianwen.exe"],
+        "title_kw": ["千问", "Qianwen", "通义"],
+        "start_names": ["千问", "Qianwen", "通义"],
         "launch": r"shell:AppsFolder\Qianwen",
-        "mic": ("frac", 0.7266, 0.5329),
+        "action": "mic",
+        "mic": ["frac", 0.7266, 0.5329],
+        "verified": "coordinate-only",
     },
     "workbuddy": {
         "name": "WorkBuddy",
-        "procs": {"workbuddy-app.exe", "workbuddy.exe"},
-        "title_kw": ("WorkBuddy",),
+        "procs": ["workbuddy-app.exe", "workbuddy.exe"],
+        "title_kw": ["WorkBuddy"],
+        "start_names": ["WorkBuddy"],
         "launch": r"shell:AppsFolder\WorkBuddy.WorkBuddy",
-        "mic": ("frac", 0.8963, 0.4944),
+        "action": "mic",
+        "mic": ["frac", 0.8963, 0.4944],
+        "verified": "coordinate-only",
+    },
+    "codex": {
+        "name": "Codex / 终端听写",
+        "procs": ["windowsterminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "code.exe"],
+        "title_kw": ["codex", "claude", "powershell", "terminal", "命令提示符", "node"],
+        "start_names": ["Terminal", "Windows Terminal", "PowerShell"],
+        "launch": "wt.exe",
+        "fallback_launch": "powershell.exe",
+        "action": "dictation",
+        "dictation": "win_h",
+        "verified": "fallback",
+    },
+    "claude_code": {
+        "name": "Claude Code / 终端听写",
+        "procs": ["windowsterminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "code.exe"],
+        "title_kw": ["claude", "codex", "powershell", "terminal", "命令提示符", "node"],
+        "start_names": ["Terminal", "Windows Terminal", "PowerShell"],
+        "launch": "wt.exe",
+        "fallback_launch": "powershell.exe",
+        "action": "dictation",
+        "dictation": "win_h",
+        "verified": "fallback",
+    },
+    "terminal": {
+        "name": "终端听写",
+        "procs": ["windowsterminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe"],
+        "title_kw": ["powershell", "terminal", "命令提示符", "cmd"],
+        "start_names": ["Terminal", "Windows Terminal", "PowerShell", "命令提示符"],
+        "launch": "wt.exe",
+        "fallback_launch": "powershell.exe",
+        "action": "dictation",
+        "dictation": "win_h",
+        "verified": "fallback",
+    },
+    "vscode_voice": {
+        "name": "VS Code / 输入框听写",
+        "procs": ["code.exe"],
+        "title_kw": ["visual studio code", "vs code"],
+        "start_names": ["Visual Studio Code"],
+        "launch": "code.exe",
+        "action": "dictation",
+        "dictation": "win_h",
+        "verified": "fallback",
+    },
+    "cursor_voice": {
+        "name": "Cursor / 输入框听写",
+        "procs": ["cursor.exe"],
+        "title_kw": ["cursor"],
+        "start_names": ["Cursor"],
+        "launch": "cursor.exe",
+        "action": "dictation",
+        "dictation": "win_h",
+        "verified": "fallback",
+    },
+    "dictation": {
+        "name": "当前窗口听写",
+        "procs": [],
+        "title_kw": [],
+        "launch": "",
+        "action": "dictation",
+        "dictation": "win_h",
+        "verified": "fallback",
     },
 }
 
 # 唤醒词标签 → 应用 key
-KEYMAP = {
+DEFAULT_KEYMAP = {
     "豆包": "doubao",
     "千问": "qianwen",
     "通义": "qianwen",
     "workbuddy": "workbuddy",
     "伙伴": "workbuddy",
+    "codex": "codex",
+    "科德克斯": "codex",
+    "claude": "claude_code",
+    "克劳德": "claude_code",
+    "终端": "terminal",
+    "听写": "dictation",
 }
+
+
+def _deep_merge(base, override):
+    result = dict(base)
+    for key, value in (override or {}).items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _deep_merge(result[key], value)
+        else:
+            result[key] = value
+    return result
+
+
+def load_user_config():
+    try:
+        with open(USER_APPS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("配置根节点必须是对象")
+        return data
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        log.warning("读取 %s 失败，使用默认配置：%s", USER_APPS_FILE, e)
+        return {}
+
+
+def save_user_config(data):
+    tmp = USER_APPS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, USER_APPS_FILE)
+
+
+_USER_CONFIG = load_user_config()
+APPS = _deep_merge(DEFAULT_APPS, _USER_CONFIG.get("apps", {}))
+KEYMAP = dict(DEFAULT_KEYMAP)
+KEYMAP.update(_USER_CONFIG.get("keymap", {}))
 
 SW_RESTORE = 9
 SW_SHOW = 5
 VK_MENU = 0x12
+VK_LWIN = 0x5B
+VK_H = 0x48
 KEYEVENTF_KEYUP = 0x2
 MOUSEEVENTF_LEFTDOWN = 0x2
 MOUSEEVENTF_LEFTUP = 0x4
@@ -141,13 +268,38 @@ def enum_windows():
 
 def find_app_window(app_key):
     cfg = APPS[app_key]
+    procs = {p.lower() for p in cfg.get("procs", [])}
+    title_kws = [str(k).lower() for k in cfg.get("title_kw", []) if str(k).strip()]
     best = None
+
     for h, title, proc, rect, iconic in enum_windows():
-        if proc not in cfg["procs"]:
+        title_l = (title or "").lower()
+        proc_match = proc in procs
+        matched_kw = ""
+        for kw in title_kws:
+            if kw and kw in title_l:
+                matched_kw = kw
+                break
+
+        # 终端类应用允许“进程命中”或“标题命中”；纯标题适配器可没有进程名。
+        if not proc_match and not matched_kw:
             continue
+        if procs and not proc_match and not matched_kw:
+            continue
+
         area = max(1, (rect[2] - rect[0]) * (rect[3] - rect[1]))
-        if best is None or area > best[0]:
-            best = (area, h, title, rect, iconic)
+        score = area
+        if proc_match:
+            score += 10_000_000
+        if matched_kw:
+            # 越具体、越长的标题词优先级越高。
+            score += 50_000_000 + len(matched_kw) * 1_000_000
+        if iconic:
+            score -= 1_000_000
+
+        if best is None or score > best[0]:
+            best = (score, h, title, rect, iconic)
+
     if not best:
         return None
     _, h, title, rect, iconic = best
@@ -177,6 +329,198 @@ def click_at(x, y):
     user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
     time.sleep(0.03)
     user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+
+
+def send_win_h_dictation():
+    """发送 Windows 自带语音听写快捷键 Win+H。
+
+    这是终端、CLI 和未适配 GUI 应用的兜底方案；要求系统默认麦克风为 CABLE Output，
+    且目标窗口拥有键盘焦点。管理员窗口可能要求本程序也以管理员权限运行。
+    """
+    try:
+        user32.keybd_event(VK_LWIN, 0, 0, 0)
+        time.sleep(0.05)
+        user32.keybd_event(VK_H, 0, 0, 0)
+        time.sleep(0.05)
+        user32.keybd_event(VK_H, 0, KEYEVENTF_KEYUP, 0)
+        time.sleep(0.05)
+        user32.keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0)
+        return True
+    except Exception as e:
+        log.warning("发送 Win+H 失败：%s", e)
+        return False
+
+
+def _run_powershell_json(command, timeout=25):
+    ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                      "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    if not os.path.exists(ps):
+        ps = "powershell.exe"
+    wrapped = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " + command
+    p = subprocess.run(
+        [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", wrapped],
+        capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace",
+    )
+    if p.returncode != 0:
+        raise RuntimeError((p.stderr or p.stdout or "PowerShell 返回非 0").strip()[:500])
+    data = json.loads(p.stdout.strip() or "[]")
+    if isinstance(data, dict):
+        data = [data]
+    return data if isinstance(data, list) else []
+
+
+def discover_start_apps(force=False):
+    """枚举开始菜单/UWP 应用，缓存到用户目录，避免每次唤醒都调用 PowerShell。"""
+    if not force:
+        try:
+            with open(DISCOVERY_CACHE, "r", encoding="utf-8") as f:
+                cached = json.load(f)
+            if time.time() - cached.get("updated", 0) < 24 * 3600:
+                return cached.get("apps", [])
+        except Exception:
+            pass
+
+    apps = []
+    try:
+        rows = _run_powershell_json("Get-StartApps | ConvertTo-Json -Compress -Depth 3")
+        for row in rows:
+            name = str(row.get("Name") or "").strip()
+            app_id = str(row.get("AppID") or row.get("AppId") or "").strip()
+            if name and app_id:
+                apps.append({"name": name, "app_id": app_id})
+    except Exception as e:
+        log.warning("枚举开始菜单应用失败：%s", e)
+
+    try:
+        os.makedirs(os.path.dirname(DISCOVERY_CACHE), exist_ok=True)
+        tmp = DISCOVERY_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"updated": time.time(), "apps": apps}, f, ensure_ascii=False)
+        os.replace(tmp, DISCOVERY_CACHE)
+    except Exception:
+        log.debug("写入应用发现缓存失败", exc_info=True)
+    return apps
+
+
+def find_start_app(names, force_scan=False):
+    names = [str(n).lower() for n in (names or []) if str(n).strip()]
+    if not names:
+        return None
+    apps = discover_start_apps(force=force_scan)
+
+    def score(app):
+        name = app["name"].lower()
+        app_id = app["app_id"].lower()
+        best = 0
+        for q in names:
+            if name == q or app_id == q:
+                best = max(best, 1000 + len(q))
+            elif name.startswith(q):
+                best = max(best, 500 + len(q))
+            elif q in name or q in app_id:
+                best = max(best, 100 + len(q))
+        return best
+
+    ranked = [(score(a), a) for a in apps]
+    ranked = [x for x in ranked if x[0] > 0]
+    if not ranked:
+        return None
+    ranked.sort(key=lambda x: x[0], reverse=True)
+    return ranked[0][1]
+
+
+def resolve_launch_target(cfg, force_scan=False):
+    explicit = str(cfg.get("launch") or "").strip()
+    candidates = [explicit, str(cfg.get("fallback_launch") or "").strip()]
+    for target in candidates:
+        if not target:
+            continue
+        if target.startswith("shell:"):
+            return target
+        if os.path.exists(target):
+            return target
+        found = shutil.which(target)
+        if found:
+            return found
+
+    app = find_start_app(cfg.get("start_names") or [cfg.get("name", "")], force_scan=force_scan)
+    if app:
+        return "shell:AppsFolder\\" + app["app_id"]
+    return None
+
+
+def launch_target(target):
+    if target.startswith("shell:"):
+        subprocess.Popen(["explorer.exe", target])
+    elif target.lower().endswith(".lnk") or os.path.exists(target):
+        os.startfile(target)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(target, shell=True)
+
+
+def get_cursor_pos():
+    point = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(point))
+    return point.x, point.y
+
+
+def get_window_rect(hwnd):
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def calibrate_app(app_key, countdown=8):
+    """让用户把鼠标移到目标麦克风按钮上，倒计时结束后记录相对坐标。"""
+    if app_key not in APPS:
+        print(f"未知应用：{app_key}")
+        return 2
+
+    cfg = APPS[app_key]
+    win = find_app_window(app_key)
+    if not win:
+        target = resolve_launch_target(cfg, force_scan=True)
+        if not target:
+            print(f"没有找到或启动 {cfg['name']}，请先手动打开它后再校准。")
+            return 3
+        launch_target(target)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            win = find_app_window(app_key)
+            if win:
+                break
+            time.sleep(0.5)
+    if not win:
+        print(f"已尝试启动 {cfg['name']}，但未找到窗口；请打开窗口后重试。")
+        return 4
+
+    force_foreground(win["hwnd"])
+    print(f"请在 {countdown} 秒内把鼠标移到【{cfg['name']} 的语音/麦克风按钮】上，不要点击……")
+    for i in range(countdown, 0, -1):
+        print(i, flush=True)
+        time.sleep(1)
+
+    x, y = get_cursor_pos()
+    fg = user32.GetForegroundWindow() or win["hwnd"]
+    l, t, r, b = get_window_rect(fg)
+    w, h = max(1, r - l), max(1, b - t)
+    fx, fy = (x - l) / w, (y - t) / h
+    if not (0 <= fx <= 1 and 0 <= fy <= 1):
+        print(f"鼠标点 ({x},{y}) 不在前台窗口矩形 ({l},{t},{r},{b}) 内，未保存。")
+        return 5
+
+    user_cfg = load_user_config()
+    apps_cfg = user_cfg.setdefault("apps", {})
+    one = apps_cfg.setdefault(app_key, {})
+    one["action"] = "mic"
+    one["mic"] = ["frac", round(fx, 5), round(fy, 5)]
+    one["calibrated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    save_user_config(user_cfg)
+
+    APPS[app_key] = _deep_merge(APPS[app_key], one)
+    print(f"已保存 {cfg['name']} 校准坐标：frac=({fx:.5f}, {fy:.5f})，像素=({x},{y})")
+    print("下次说对应唤醒词时会使用该位置。")
+    return 0
 
 
 def _uia_doubao_mic_point(hwnd, right_off=30, bottom_off=24):
@@ -240,31 +584,54 @@ def _do_switch(app_key, keyword):
     t0 = time.time()
 
     win = find_app_window(app_key)
-    if not win:
-        log.info("%s 未运行，正在启动：%s", cfg["name"], cfg["launch"])
+    if not win and app_key != "dictation":
+        target = resolve_launch_target(cfg, force_scan=True)
+        if not target:
+            log.error("%s 未运行，且没有找到可用启动入口；可在 voice_apps.json 配置 launch/start_names", cfg["name"])
+            return
+        log.info("%s 未运行，正在启动：%s", cfg["name"], target)
         try:
-            subprocess.Popen(["explorer.exe", cfg["launch"]])
+            launch_target(target)
         except Exception as e:
             log.error("启动失败：%s", e)
             return
-        deadline = time.time() + 20
+        deadline = time.time() + 25
         while time.time() < deadline and not win:
             time.sleep(0.4)
             win = find_app_window(app_key)
         if not win:
-            log.error("%s 启动超时，未找到窗口", cfg["name"])
+            log.error("%s 启动超时，未找到匹配窗口", cfg["name"])
             return
 
-    hwnd, rect = win["hwnd"], win["rect"]
-    ok = force_foreground(hwnd)
-    time.sleep(0.45 if ok else 0.8)
-    # 前台后再取一次窗口位置（窗口可能被还原/移动）
-    win2 = find_app_window(app_key)
-    if win2:
-        hwnd, rect = win2["hwnd"], win2["rect"]
+    if win:
+        hwnd, rect = win["hwnd"], win["rect"]
+        ok = force_foreground(hwnd)
+        time.sleep(cfg.get("focus_delay", 0.45 if ok else 0.8))
+        # 前台后再取一次窗口位置（窗口可能被还原/移动）
+        win2 = find_app_window(app_key)
+        if win2:
+            hwnd, rect = win2["hwnd"], win2["rect"]
+    else:
+        # “当前窗口听写”不抢窗口、不启动应用，只给当前前台窗口发送快捷键。
+        hwnd, rect, ok = user32.GetForegroundWindow(), (0, 0, 0, 0), True
+        time.sleep(0.15)
+
+    action = cfg.get("action", "mic")
+    if action == "dictation":
+        hotkey = cfg.get("dictation", "win_h")
+        if hotkey == "win_h":
+            sent = send_win_h_dictation()
+        else:
+            log.warning("未知听写快捷键配置：%s", hotkey)
+            sent = False
+        log.info("[完成] 已聚焦 %s（前台=%s），发送系统听写快捷键，sent=%s，耗时 %.2fs",
+                 cfg["name"], ok, sent, time.time() - t0)
+        return
+
     x, y = resolve_mic_point(app_key, hwnd, rect)
     click_at(x, y)
-    log.info("[完成] 已切到 %s（前台=%s），点击语音按钮 (%d,%d)，耗时 %.2fs", cfg["name"], ok, x, y, time.time() - t0)
+    log.info("[完成] 已切到 %s（前台=%s），点击语音按钮 (%d,%d)，耗时 %.2fs",
+             cfg["name"], ok, x, y, time.time() - t0)
 
 
 # ---------------------------------------------------------------- 唤醒词识别
@@ -350,10 +717,10 @@ def main():
                 kws.decode_stream(kws_stream)
                 r = kws.get_result(kws_stream)
                 if r:
-                    label = r.strip()
+                    label = r.strip().lstrip("@")
                     kws.reset_stream(kws_stream)
                     log.info("命中唤醒词：%s", label)
-                    app_key = KEYMAP.get(label.lower()) if label.lower() in KEYMAP else KEYMAP.get(label)
+                    app_key = KEYMAP.get(label) or KEYMAP.get(label.lower())
                     if app_key:
                         switch_app(app_key, label)
                     else:
@@ -363,9 +730,55 @@ def main():
         stream.close()
 
 
+def print_apps(force_scan=False):
+    print(f"{'KEY':<16}{'动作':<10}{'状态':<10}名称 / 窗口")
+    print("-" * 88)
+    for key, cfg in APPS.items():
+        win = None if key == "dictation" else find_app_window(key)
+        if win:
+            state = "运行中"
+            detail = win["title"][:48]
+        elif key == "dictation":
+            state = "通用"
+            detail = "作用于当前前台窗口"
+        else:
+            target = resolve_launch_target(cfg, force_scan=force_scan)
+            state = "可启动" if target else "未发现"
+            detail = cfg.get("name", "")
+            if target and force_scan:
+                detail += f" -> {target}"
+        print(f"{key:<16}{cfg.get('action', 'mic'):<10}{state:<10}{detail}")
+
+
+def cli(argv=None):
+    parser = argparse.ArgumentParser(description="MALIVE Windows 语音唤醒与应用切换器")
+    parser.add_argument("--list", action="store_true", help="列出已配置应用和当前窗口状态")
+    parser.add_argument("--discover", action="store_true", help="强制重新扫描开始菜单并解析启动入口")
+    parser.add_argument("--test", metavar="APP_KEY", help="立即执行一次切换/听写动作")
+    parser.add_argument("--calibrate", metavar="APP_KEY", help="倒计时采集目标麦克风按钮坐标")
+    parser.add_argument("--seconds", type=int, default=8, help="校准倒计时秒数，默认 8")
+    args = parser.parse_args(argv)
+
+    if args.list or args.discover:
+        print_apps(force_scan=args.discover)
+        return 0
+    if args.calibrate:
+        return calibrate_app(args.calibrate, countdown=max(3, args.seconds))
+    if args.test:
+        if args.test not in APPS:
+            print(f"未知应用：{args.test}；可用：{', '.join(APPS)}")
+            return 2
+        _do_switch(args.test, "CLI测试")
+        time.sleep(1.0)
+        return 0
+
+    main()
+    return 0
+
+
 if __name__ == "__main__":
     try:
-        main()
+        raise SystemExit(cli())
     except Exception as exc:  # 让日志留下崩溃原因
         log.exception("语音调度器异常退出：%s", exc)
         raise
