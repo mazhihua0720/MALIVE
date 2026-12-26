@@ -26,6 +26,11 @@ MALIVE（开发期源码名：MicLink / Malink）是一套面向个人创作者�
 
 > 说明：当前主验证环境是 **Windows 10/11 + Android/iOS 手机浏览器**。macOS 原生端、应用商店安装包和部分系统版本适配仍需按 `mic-link/README.md` 的状态逐项实测，不应视为已经正式发布。
 
+## 文档导航
+
+- [整体架构说明](docs/ARCHITECTURE.md)：手机采集、音频管道、VB-Cable、多电脑中继、中央服务、模块职责和二次开发入口。
+- [Windows 语音路由说明书](docs/VOICE_ROUTER.md)：唤醒词、应用发现、UIA/坐标点击、`Win+H` 听写、配置字段、校准、排障和新应用适配模板。
+
 ## 快速开始
 
 ### 1. 安装虚拟声卡
