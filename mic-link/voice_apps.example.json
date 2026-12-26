@@ -2,7 +2,22 @@
   "apps": {
     "doubao": {
       "action": "mic",
+      "uia_detect": true,
       "mic": ["frac", 0.4716, 0.9485]
+    },
+    "codex": {
+      "name": "Codex / 终端听写",
+      "procs": ["windowsterminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "code.exe"],
+      "match": {
+        "title_any": ["codex"],
+        "cmd_any": ["codex", "@openai/codex"],
+        "cmd_exclude": ["claude"]
+      },
+      "require_specific": true,
+      "launch": "cmd.exe",
+      "launch_args": ["/k", "codex"],
+      "action": "dictation",
+      "dictation": "win_h"
     },
     "my_ai_tool": {
       "name": "我的 AI 工具",
@@ -10,6 +25,21 @@
       "title_kw": ["My AI Tool"],
       "start_names": ["My AI Tool"],
       "launch": "shell:AppsFolder\\Example.App",
+      "action": "mic",
+      "uia_detect": true,
+      "uia_keywords": ["语音输入", "麦克风"],
+      "mic": ["frac", 0.8, 0.9]
+    },
+    "my_cli_tool": {
+      "name": "我的 CLI 工具",
+      "procs": ["windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe"],
+      "match": {
+        "title_any": ["mycli"],
+        "cmd_any": ["mycli"]
+      },
+      "require_specific": true,
+      "launch": "cmd.exe",
+      "launch_args": ["/k", "mycli"],
       "action": "dictation",
       "dictation": "win_h"
     }

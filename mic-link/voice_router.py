@@ -20,6 +20,7 @@ import ctypes
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -99,24 +100,42 @@ DEFAULT_APPS = {
     },
     "codex": {
         "name": "Codex / 终端听写",
-        "procs": ["windowsterminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "code.exe"],
-        "title_kw": ["codex", "claude", "powershell", "terminal", "命令提示符", "node"],
+        "procs": ["windowsterminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "code.exe", "codex.exe"],
+        "title_kw": ["codex"],
+        "match": {
+            "title_any": ["codex"],
+            "cmd_any": ["codex", "@openai/codex"],
+            "cmd_exclude": ["claude"],
+        },
+        "require_specific": True,
         "start_names": ["Terminal", "Windows Terminal", "PowerShell"],
-        "launch": "wt.exe",
-        "fallback_launch": "powershell.exe",
+        "launch": "cmd.exe",
+        "launch_args": ["/k", "codex"],
+        "fallback_launch": "wt.exe",
+        "fallback_launch_args": ["cmd", "/k", "codex"],
         "action": "dictation",
         "dictation": "win_h",
+        "focus_delay": 0.7,
         "verified": "fallback",
     },
     "claude_code": {
         "name": "Claude Code / 终端听写",
-        "procs": ["windowsterminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "code.exe"],
-        "title_kw": ["claude", "codex", "powershell", "terminal", "命令提示符", "node"],
+        "procs": ["windowsterminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "code.exe", "claude.exe"],
+        "title_kw": ["claude"],
+        "match": {
+            "title_any": ["claude"],
+            "cmd_any": ["claude", "@anthropic-ai/claude-code"],
+            "cmd_exclude": ["codex"],
+        },
+        "require_specific": True,
         "start_names": ["Terminal", "Windows Terminal", "PowerShell"],
-        "launch": "wt.exe",
-        "fallback_launch": "powershell.exe",
+        "launch": "cmd.exe",
+        "launch_args": ["/k", "claude"],
+        "fallback_launch": "wt.exe",
+        "fallback_launch_args": ["cmd", "/k", "claude"],
         "action": "dictation",
         "dictation": "win_h",
+        "focus_delay": 0.7,
         "verified": "fallback",
     },
     "terminal": {
@@ -232,6 +251,57 @@ def _proc_name(pid):
         return ""
 
 
+_PROC_CTX_CACHE = {}
+
+
+def _proc_context(pid):
+    """返回窗口所属进程及子进程的名称、命令行，用于区分多个终端里的 CLI。"""
+    now = time.time()
+    cached = _PROC_CTX_CACHE.get(pid)
+    if cached and now - cached[0] < 1.0:
+        return cached[1], cached[2]
+
+    name = _proc_name(pid)
+    parts = []
+    try:
+        import psutil
+        proc = psutil.Process(pid)
+        try:
+            parts.append(" ".join(proc.cmdline()))
+        except Exception:
+            pass
+        try:
+            for child in proc.children(recursive=True):
+                try:
+                    parts.append(child.name())
+                    parts.append(" ".join(child.cmdline()))
+                except Exception:
+                    continue
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+    cmdline = " ".join(parts).lower()
+    if len(_PROC_CTX_CACHE) > 256:
+        _PROC_CTX_CACHE.clear()
+    _PROC_CTX_CACHE[pid] = (now, name, cmdline)
+    return name, cmdline
+
+
+def _longest_hit(text, keywords):
+    hit = ""
+    for raw in keywords or []:
+        kw = str(raw or "").strip().lower()
+        if kw and kw in text and len(kw) > len(hit):
+            hit = kw
+    return hit
+
+
+def _all_hit(text, keywords):
+    return all(str(raw or "").strip().lower() in text for raw in (keywords or []) if str(raw or "").strip())
+
+
 def enum_windows():
     """返回 [(hwnd, title, proc, (l,t,r,b), iconic)]，只含可见且够大的顶层窗口"""
     out = []
@@ -266,44 +336,81 @@ def enum_windows():
     return out
 
 
+def score_window(cfg, title, proc, cmdline=""):
+    """按进程、标题、命令行和排除规则给窗口打分；0 表示不匹配。"""
+    rules = cfg.get("match") if isinstance(cfg.get("match"), dict) else {}
+    title_any = rules.get("title_any", cfg.get("title_kw", []))
+    title_all = rules.get("title_all", [])
+    title_exclude = rules.get("title_exclude", rules.get("exclude_title_kw", []))
+    cmd_any = rules.get("cmd_any", [])
+    cmd_all = rules.get("cmd_all", [])
+    cmd_exclude = rules.get("cmd_exclude", rules.get("exclude_cmd_kw", []))
+
+    title_l = (title or "").lower()
+    cmd_l = (cmdline or "").lower()
+    procs = {str(p).lower() for p in cfg.get("procs", []) if str(p).strip()}
+
+    if _longest_hit(title_l, title_exclude) or _longest_hit(cmd_l, cmd_exclude):
+        return 0, {}
+    if title_all and not _all_hit(title_l, title_all):
+        return 0, {}
+    if cmd_all and not _all_hit(cmd_l, cmd_all):
+        return 0, {}
+
+    proc_match = bool(proc) and proc in procs
+    title_hit = _longest_hit(title_l, title_any)
+    cmd_hit = _longest_hit(cmd_l, cmd_any)
+    require_specific = bool(cfg.get("require_specific", bool(rules)))
+
+    # require_specific 用于 WindowsTerminal/cmd 等通用宿主：
+    # 只有标题或命令行能证明里面跑的是目标 CLI，才允许聚焦。
+    if require_specific and not (title_hit or cmd_hit):
+        return 0, {}
+    if not procs and not title_hit and not cmd_hit:
+        return 0, {}
+    if procs and not proc_match and not title_hit and not cmd_hit:
+        return 0, {}
+
+    score = 0
+    if proc_match:
+        score += 10_000_000
+    if title_hit:
+        score += 50_000_000 + len(title_hit) * 1_000_000
+    if cmd_hit:
+        # 命令行通常比窗口标题更能区分 codex/claude/node 子进程。
+        score += 70_000_000 + len(cmd_hit) * 1_000_000
+
+    return score, {"proc": proc_match, "title": title_hit, "cmd": cmd_hit}
+
+
 def find_app_window(app_key):
     cfg = APPS[app_key]
-    procs = {p.lower() for p in cfg.get("procs", [])}
-    title_kws = [str(k).lower() for k in cfg.get("title_kw", []) if str(k).strip()]
     best = None
 
     for h, title, proc, rect, iconic in enum_windows():
-        title_l = (title or "").lower()
-        proc_match = proc in procs
-        matched_kw = ""
-        for kw in title_kws:
-            if kw and kw in title_l:
-                matched_kw = kw
-                break
-
-        # 终端类应用允许“进程命中”或“标题命中”；纯标题适配器可没有进程名。
-        if not proc_match and not matched_kw:
-            continue
-        if procs and not proc_match and not matched_kw:
+        ctx_proc, cmdline = _proc_context(_window_pid(h))
+        score, reasons = score_window(cfg, title, ctx_proc or proc, cmdline)
+        if score <= 0:
             continue
 
         area = max(1, (rect[2] - rect[0]) * (rect[3] - rect[1]))
-        score = area
-        if proc_match:
-            score += 10_000_000
-        if matched_kw:
-            # 越具体、越长的标题词优先级越高。
-            score += 50_000_000 + len(matched_kw) * 1_000_000
+        score += area
         if iconic:
             score -= 1_000_000
 
         if best is None or score > best[0]:
-            best = (score, h, title, rect, iconic)
+            best = (score, h, title, rect, iconic, reasons)
 
     if not best:
         return None
-    _, h, title, rect, iconic = best
-    return {"hwnd": h, "title": title, "rect": rect, "iconic": iconic}
+    _, h, title, rect, iconic, reasons = best
+    return {"hwnd": h, "title": title, "rect": rect, "iconic": iconic, "match": reasons}
+
+
+def _window_pid(hwnd):
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
 
 
 def force_foreground(hwnd):
@@ -429,29 +536,48 @@ def find_start_app(names, force_scan=False):
     return ranked[0][1]
 
 
-def resolve_launch_target(cfg, force_scan=False):
-    explicit = str(cfg.get("launch") or "").strip()
-    candidates = [explicit, str(cfg.get("fallback_launch") or "").strip()]
-    for target in candidates:
+def _resolve_executable(target):
+    if not target:
+        return None
+    if target.startswith("shell:"):
+        return target
+    if os.path.exists(target):
+        return target
+    return shutil.which(target)
+
+
+def resolve_launch_spec(cfg, force_scan=False):
+    """返回 (启动目标, 参数列表)。UWP 的 shell: 启动不附带命令行参数。"""
+    pairs = [
+        (str(cfg.get("launch") or "").strip(), cfg.get("launch_args")),
+        (str(cfg.get("fallback_launch") or "").strip(), cfg.get("fallback_launch_args")),
+    ]
+    for raw_target, raw_args in pairs:
+        target = _resolve_executable(raw_target)
         if not target:
             continue
+        args = [str(x) for x in (raw_args or [])]
         if target.startswith("shell:"):
-            return target
-        if os.path.exists(target):
-            return target
-        found = shutil.which(target)
-        if found:
-            return found
+            args = []
+        return target, args
 
     app = find_start_app(cfg.get("start_names") or [cfg.get("name", "")], force_scan=force_scan)
     if app:
-        return "shell:AppsFolder\\" + app["app_id"]
-    return None
+        return "shell:AppsFolder\\" + app["app_id"], []
+    return None, []
 
 
-def launch_target(target):
+def resolve_launch_target(cfg, force_scan=False):
+    target, _args = resolve_launch_spec(cfg, force_scan=force_scan)
+    return target
+
+
+def launch_target(target, args=None):
+    args = [str(x) for x in (args or [])]
     if target.startswith("shell:"):
         subprocess.Popen(["explorer.exe", target])
+    elif args:
+        subprocess.Popen([target] + args, close_fds=True)
     elif target.lower().endswith(".lnk") or os.path.exists(target):
         os.startfile(target)  # type: ignore[attr-defined]
     else:
@@ -540,22 +666,113 @@ def _uia_doubao_mic_point(hwnd, right_off=30, bottom_off=24):
     return None
 
 
+VOICE_STRONG_RE = re.compile(
+    r"(语音输入|语音听写|开始语音|语音转文字|按住说话|点击说话|麦克风输入|"
+    r"voice\s*input|speech[- ]?to[- ]?text|dictation|start\s*voice)",
+    re.I,
+)
+VOICE_MIC_RE = re.compile(r"(麦克风|话筒|语音|听写|microphone|\bmic\b|voice|speech)", re.I)
+VOICE_EXCLUDE_RE = re.compile(
+    r"(设置|权限|关闭|取消|删除|测试|音量|扬声器|通话|视频|邀请|搜索|历史|下载|"
+    r"settings?|permission|close|cancel|delete|test|volume|speaker|call|video|invite|search|history)",
+    re.I,
+)
+
+
+def _uia_generic_mic_point(hwnd, cfg=None):
+    """在常见 Electron/原生客户端里按控件名找语音按钮；找不到就返回 None。"""
+    cfg = cfg or {}
+    try:
+        from pywinauto import Application
+        app = Application(backend="uia").connect(handle=hwnd)
+        win = app.window(handle=hwnd)
+        extra_keywords = [str(x).lower() for x in cfg.get("uia_keywords", []) if str(x).strip()]
+        best = None
+
+        for c in win.descendants():
+            try:
+                if not c.is_visible() or not c.is_enabled():
+                    continue
+                info = c.element_info
+                name = str(getattr(info, "name", "") or "").strip()
+                auto_id = str(getattr(info, "automation_id", "") or "").strip()
+                control_type = str(getattr(info, "control_type", "") or "")
+                haystack = f"{name} {auto_id} {control_type}".lower()
+
+                if not haystack.strip() or VOICE_EXCLUDE_RE.search(haystack):
+                    continue
+                # 豆包 input-engine-container 是整个输入容器，不是可点击的小麦克风。
+                if "input-engine-container" in auto_id.lower():
+                    continue
+
+                strong = bool(VOICE_STRONG_RE.search(haystack))
+                mic = bool(VOICE_MIC_RE.search(haystack))
+                extra_hit = any(k in haystack for k in extra_keywords)
+                if not (strong or mic or extra_hit):
+                    continue
+
+                r = c.rectangle()
+                cw, ch = r.right - r.left, r.bottom - r.top
+                if cw <= 4 or ch <= 4 or cw > 240 or ch > 240:
+                    continue
+
+                score = 0
+                if strong:
+                    score += 100
+                if extra_hit:
+                    score += 90
+                if re.search(r"(麦克风|话筒|microphone|\bmic\b)", haystack, re.I):
+                    score += 60
+                if "button" in control_type.lower():
+                    score += 20
+                if 16 <= cw <= 96 and 16 <= ch <= 96:
+                    score += 15
+                if name:
+                    score += 8
+                if "send" in haystack or "发送" in haystack:
+                    score -= 80
+
+                if best is None or score > best[0]:
+                    best = (score, (r.left + cw // 2, r.top + ch // 2), name or auto_id or control_type)
+            except Exception:
+                continue
+
+        if best and best[0] >= 70:
+            log.info("UIA 找到语音控件：%s，位置=%s，评分=%s", best[2], best[1], best[0])
+            return best[1]
+    except Exception as e:
+        log.debug("通用 UIA 语音控件查找失败：%s", e)
+    return None
+
+
 def resolve_mic_point(app_key, hwnd, rect):
     cfg = APPS[app_key]
     l, t, r, b = rect
     w, h = r - l, b - t
     mic = cfg.get("mic")
-    if mic:
-        if mic[0] == "uia":
-            p = _uia_doubao_mic_point(hwnd, mic[1], mic[2])
-            if p:
-                return p
-            fc = cfg.get("fallback_frac")
-            if fc:
-                return (l + w * fc[0], t + h * fc[1])
-        elif mic[0] == "frac":
-            return (l + w * mic[1], t + h * mic[2])
-    return (l + w * 0.5, t + h * 0.5)
+
+    # 1. 已知客户端的专用 UIA 定位规则。
+    if mic and mic[0] == "uia":
+        p = _uia_doubao_mic_point(hwnd, mic[1], mic[2])
+        if p:
+            return p
+
+    # 2. 通用 UIA 控件名识别；客户端改版导致比例坐标漂移时优先尝试它。
+    if cfg.get("uia_detect", True):
+        p = _uia_generic_mic_point(hwnd, cfg)
+        if p:
+            return p
+
+    # 3. 用户校准或内置比例坐标。
+    if mic and mic[0] == "frac":
+        return (l + w * mic[1], t + h * mic[2])
+
+    fc = cfg.get("fallback_frac")
+    if fc:
+        return (l + w * fc[0], t + h * fc[1])
+
+    # 4. 最后兜底：窗口中下部，避免直接点屏幕中心的内容区。
+    return (l + w * 0.5, t + h * 0.88)
 
 
 # ---------------------------------------------------------------- 切换流程
@@ -585,13 +802,13 @@ def _do_switch(app_key, keyword):
 
     win = find_app_window(app_key)
     if not win and app_key != "dictation":
-        target = resolve_launch_target(cfg, force_scan=True)
+        target, launch_args = resolve_launch_spec(cfg, force_scan=True)
         if not target:
             log.error("%s 未运行，且没有找到可用启动入口；可在 voice_apps.json 配置 launch/start_names", cfg["name"])
             return
-        log.info("%s 未运行，正在启动：%s", cfg["name"], target)
+        log.info("%s 未运行，正在启动：%s %s", cfg["name"], target, " ".join(launch_args))
         try:
-            launch_target(target)
+            launch_target(target, launch_args)
         except Exception as e:
             log.error("启动失败：%s", e)
             return
@@ -730,6 +947,99 @@ def main():
         stream.close()
 
 
+def doctor(force_scan=False):
+    """只读检查模型、虚拟麦克风、开始菜单发现和应用窗口匹配情况。"""
+    problems = []
+
+    is_admin = False
+    try:
+        is_admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        pass
+
+    print("MALIVE 语音调度器自检")
+    print("-" * 72)
+    print(f"Python：{sys.version.split()[0]}")
+    print(f"系统：{sys.getwindowsversion().major}.{sys.getwindowsversion().minor}")
+    print(f"管理员权限：{'是' if is_admin else '否（普通权限无法向管理员窗口注入按键）'}")
+    print(f"源码目录：{BASE}")
+
+    print("\n[1] 唤醒词模型")
+    print(f"模型目录：{KWS_DIR}")
+    if os.path.isdir(KWS_DIR):
+        print("模型目录存在")
+        for name in ("tokens.txt",):
+            path = os.path.join(KWS_DIR, name)
+            if not os.path.isfile(path):
+                problems.append(f"缺少 {name}")
+        for prefix in ("encoder-epoch-12", "decoder-epoch-12", "joiner-epoch-12"):
+            if not any(f.startswith(prefix) and f.endswith(".int8.onnx") for f in os.listdir(KWS_DIR)):
+                problems.append(f"缺少 {prefix}*.int8.onnx")
+    else:
+        problems.append("KWS 模型目录不存在")
+
+    if os.path.isfile(KW_FILE):
+        with open(KW_FILE, "r", encoding="utf-8") as f:
+            kw_count = sum(1 for line in f if line.strip())
+        print(f"唤醒词文件：{KW_FILE}（{kw_count} 行）")
+    else:
+        problems.append(f"缺少唤醒词文件：{KW_FILE}")
+
+    print("\n[2] 音频输入")
+    try:
+        default_in = sd.default.device[0]
+        if default_in is not None and default_in >= 0:
+            di = sd.query_devices(default_in)
+            print(f"系统默认输入：#{default_in} {di['name']}")
+        cable = []
+        for i, d in enumerate(sd.query_devices()):
+            if "cable output" in d["name"].lower() and d["max_input_channels"] > 0:
+                cable.append((i, d["name"], d["default_samplerate"]))
+        if cable:
+            for i, name, sr in cable:
+                print(f"检测到虚拟麦克风：#{i} {name} ({int(sr)} Hz)")
+        else:
+            problems.append("未检测到 CABLE Output；将尝试使用系统默认麦克风")
+    except Exception as e:
+        problems.append(f"音频设备枚举失败：{e}")
+
+    print("\n[3] 应用发现")
+    try:
+        apps = discover_start_apps(force=force_scan)
+        cache_age = ""
+        if os.path.isfile(DISCOVERY_CACHE):
+            age_h = (time.time() - os.path.getmtime(DISCOVERY_CACHE)) / 3600
+            cache_age = f"，缓存更新于 {age_h:.1f} 小时前"
+        print(f"开始菜单/UWP 条目：{len(apps)}{cache_age}")
+    except Exception as e:
+        problems.append(f"应用发现失败：{e}")
+
+    print("\n[4] 当前窗口匹配")
+    for key, cfg in APPS.items():
+        if key == "dictation":
+            print(f"- {key:<15} 通用听写，作用于当前前台窗口")
+            continue
+        win = find_app_window(key)
+        if win:
+            why = win.get("match") or {}
+            reason = why.get("cmd") or why.get("title") or ("进程" if why.get("proc") else "")
+            print(f"- {key:<15} 运行中：{win['title'][:42]}（匹配：{reason}）")
+        else:
+            target = resolve_launch_target(cfg, force_scan=False)
+            print(f"- {key:<15} 未匹配窗口；启动入口：{target or '未发现，可用 --discover 重建缓存'}")
+
+    print("\n[5] 终端听写注意事项")
+    print("Win+H 依赖 Windows 听写功能、听写语言和当前输入焦点；管理员终端需以相同或更高权限运行本程序。")
+
+    print("\n结果：")
+    if problems:
+        for p in problems:
+            print(f"  ! {p}")
+        return 1
+    print("  未发现静态配置问题。真实点击和听写落字仍需真人语音验收。")
+    return 0
+
+
 def print_apps(force_scan=False):
     print(f"{'KEY':<16}{'动作':<10}{'状态':<10}名称 / 窗口")
     print("-" * 88)
@@ -753,12 +1063,15 @@ def print_apps(force_scan=False):
 def cli(argv=None):
     parser = argparse.ArgumentParser(description="MALIVE Windows 语音唤醒与应用切换器")
     parser.add_argument("--list", action="store_true", help="列出已配置应用和当前窗口状态")
+    parser.add_argument("--doctor", action="store_true", help="只读检查模型、音频、应用发现和窗口匹配")
     parser.add_argument("--discover", action="store_true", help="强制重新扫描开始菜单并解析启动入口")
     parser.add_argument("--test", metavar="APP_KEY", help="立即执行一次切换/听写动作")
     parser.add_argument("--calibrate", metavar="APP_KEY", help="倒计时采集目标麦克风按钮坐标")
     parser.add_argument("--seconds", type=int, default=8, help="校准倒计时秒数，默认 8")
     args = parser.parse_args(argv)
 
+    if args.doctor:
+        return doctor(force_scan=args.discover)
     if args.list or args.discover:
         print_apps(force_scan=args.discover)
         return 0

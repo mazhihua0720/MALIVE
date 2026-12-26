@@ -141,6 +141,9 @@ Windows 语音调度器常用命令：
 ```powershell
 cd mic-link
 
+# 只读自检：模型、CABLE Output、开始菜单缓存、当前窗口匹配
+python voice_router.py --doctor
+
 # 查看已配置应用、窗口状态和启动入口
 python voice_router.py --list --discover
 
@@ -156,10 +159,10 @@ pythonw voice_router.py
 
 当前适配思路分为两类：
 
-- **图形客户端**（豆包、千问、WorkBuddy 等）：启动/置前窗口后点击麦克风按钮；按钮位置可通过 `--calibrate` 写入 `voice_apps.json`。
-- **终端和输入框类工具**（Codex、Claude Code、PowerShell、VS Code、Cursor 等）：这类界面通常没有统一麦克风按钮，因此聚焦后发送 Windows `Win+H` 系统听写，把语音转成文字输入当前光标位置。
+- **图形客户端**（豆包、千问、WorkBuddy 等）：启动/置前窗口后，先尝试通过 UI 控件名和 `AutomationId` 查找“语音/麦克风/听写”按钮；找不到时再使用内置比例或 `--calibrate` 校准坐标。
+- **终端和输入框类工具**（Codex、Claude Code、PowerShell、VS Code、Cursor 等）：这类界面通常没有统一麦克风按钮，因此聚焦后发送 Windows `Win+H` 系统听写，把语音转成文字输入当前光标位置。Codex/Claude Code 会结合窗口标题、进程命令行和子进程区分目标，避免把普通 PowerShell 窗口误判成 CLI 会话；未运行时可按 `launch_args` 直接执行 `codex` 或 `claude`。
 
-唤醒词在 `voice_keywords.txt` 中维护，应用映射和自定义坐标在 `voice_apps.json` 中覆盖。桌面客户端改版、管理员权限窗口、系统听写语言和麦克风隐私设置都可能影响自动化结果；它是辅助功能，不承诺所有第三方版本永久兼容。
+唤醒词在 `voice_keywords.txt` 中维护，应用映射、命令行匹配、启动参数和校准坐标在 `voice_apps.json` 中覆盖；可复制 `voice_apps.example.json` 后修改。桌面客户端改版、管理员权限窗口、多终端会话、系统听写语言和麦克风隐私设置都可能影响自动化结果；它是辅助功能，不承诺所有第三方版本永久兼容，真实点击和听写落字仍需在本机用真人语音验收。
 
 ## 网络与部署建议
 
