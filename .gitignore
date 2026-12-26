@@ -27,3 +27,6 @@ mic-link/central/device_id.txt
 # Local runtime state
 mic-link/pcs.json
 mic-link/voice_apps.json
+
+# Third-party driver packages should be downloaded from the official vendor
+drivers/*.zip

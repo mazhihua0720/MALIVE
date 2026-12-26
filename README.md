@@ -4,6 +4,13 @@
 
 MALIVE（开发期源码名：MicLink / Malink）是一套面向个人创作者、客服、AI 重度用户和二次开发者的**手机无线麦克风 + 多设备音频路由方案**。手机负责采集和传输，Windows 电脑负责接收，并把声音写入虚拟声卡，让普通应用把它当成一个真实麦克风。
 
+## 下载安装
+
+- 下载中心：<https://mazhihua0720.github.io/MALIVE/>
+- GitHub Release：<https://github.com/mazhihua0720/MALIVE/releases/tag/v2.4.1>
+- Windows 10/11 x64 测试包与 Android 7.0+ APK 见 Release 资产。
+- VB-CABLE 为 VB-Audio 捐赠软件，请从官网下载：<https://vb-audio.com/Cable/>。
+
 ## 它能解决什么问题
 
 - **电脑没有合适麦克风**：手机就是现成的高质量输入设备。
@@ -35,10 +42,11 @@ MALIVE（开发期源码名：MicLink / Malink）是一套面向个人创作者�
 
 ### 1. 安装虚拟声卡
 
-下载并安装 VB-CABLE：
+从 [VB-Audio 官网](https://vb-audio.com/Cable/)下载并以管理员身份安装 VB-CABLE：
 
-- 驱动包位于 `drivers/VBCABLE_Driver_Pack46.zip`。
-- 安装后，在 Windows 声音设置里能看到 `CABLE Input` 和 `CABLE Output`。
+- 安装后建议重启电脑。
+- 在 Windows 声音设置里能看到 `CABLE Input` 和 `CABLE Output`。
+- 驱动授权、批量部署和分发条款以 VB-Audio 官方说明为准。
 
 ### 2. 安装 Python 依赖
 
