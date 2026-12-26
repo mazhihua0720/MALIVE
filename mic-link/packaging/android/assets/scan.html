@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>扫码添加电脑</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0a0d13; color: #e9e4d8; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: calc(28px + env(safe-area-inset-top)) 24px calc(22px + env(safe-area-inset-bottom));
+  }
+  h1 { margin: 0 0 8px; font-size: 22px; letter-spacing: .08em; color: #f0d9a8; font-weight: 700; }
+  p { margin: 0 0 22px; color: #8a8f9c; font-size: 14px; line-height: 1.6; text-align: center; }
+  .frame {
+    position: relative; width: min(78vw, 340px); aspect-ratio: 1; border-radius: 22px;
+    overflow: hidden; background: #000; border: 1px solid rgba(211,176,120,.28);
+    box-shadow: 0 20px 60px rgba(0,0,0,.45);
+  }
+  video { width: 100%; height: 100%; object-fit: cover; }
+  .corner { position: absolute; width: 34px; height: 34px; border-color: #f0d9a8; border-style: solid; pointer-events: none; }
+  .tl { left: 18px; top: 18px; border-width: 4px 0 0 4px; border-radius: 8px 0 0 0; }
+  .tr { right: 18px; top: 18px; border-width: 4px 4px 0 0; border-radius: 0 8px 0 0; }
+  .bl { left: 18px; bottom: 18px; border-width: 0 0 4px 4px; border-radius: 0 0 0 8px; }
+  .br { right: 18px; bottom: 18px; border-width: 0 4px 4px 0; border-radius: 0 0 8px 0; }
+  .scanline {
+    position: absolute; left: 18px; right: 18px; top: 50%; height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(240,217,168,.95), transparent);
+    animation: move 1.8s ease-in-out infinite; pointer-events: none;
+  }
+  @keyframes move { 0%,100% { transform: translateY(-120px); } 50% { transform: translateY(120px); } }
+  .status { min-height: 24px; margin-top: 20px; color: #d3b078; font-size: 14px; text-align: center; }
+  button {
+    margin-top: auto; width: 100%; max-width: 360px; min-height: 52px; border-radius: 14px;
+    border: 1px solid rgba(211,176,120,.42); background: #171b25; color: #f0d9a8;
+    font-family: inherit; font-size: 16px; font-weight: 700;
+  }
+  button:active { transform: scale(.985); }
+</style>
+</head>
+<body>
+  <h1>扫码添加电脑</h1>
+  <p>把方框对准电脑托盘里的二维码，识别后会自动连接。</p>
+  <div class="frame">
+    <video id="video" muted playsinline></video>
+    <span class="corner tl"></span><span class="corner tr"></span>
+    <span class="corner bl"></span><span class="corner br"></span>
+    <span class="scanline"></span>
+  </div>
+  <div class="status" id="status">正在打开相机…</div>
+  <button type="button" id="cancel">改用手动输入 IP</button>
+
+<script src="/jsqr.js"></script>
+<script>
+(() => {
+  const video = document.getElementById('video');
+  const statusEl = document.getElementById('status');
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  let stream = null, raf = 0, stopped = false, sent = false;
+
+  function stop() {
+    stopped = true;
+    cancelAnimationFrame(raf);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    try { video.srcObject = null; } catch (e) {}
+  }
+  window.__stopScanner = stop;
+
+  function done(text) {
+    if (sent) return;
+    sent = true;
+    statusEl.textContent = '识别成功，正在连接…';
+    stop();
+    if (window.MaliveNative && MaliveNative.onQr) MaliveNative.onQr(text);
+  }
+
+  function tick() {
+    if (stopped || sent) return;
+    if (video.readyState >= video.HAVE_ENOUGH_DATA && video.videoWidth > 0) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      try {
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = window.jsQR ? jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' }) : null;
+        if (code && code.data) { done(code.data); return; }
+      } catch (e) {}
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  async function start() {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('camera unsupported');
+      }
+      if (typeof window.jsQR === 'undefined') throw new Error('decoder missing');
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+      if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
+      video.srcObject = stream;
+      await video.play();
+      statusEl.textContent = '请对准电脑二维码';
+      tick();
+    } catch (e) {
+      if (window.MaliveNative && MaliveNative.onCameraError) {
+        MaliveNative.onCameraError(String(e && e.message || e));
+      }
+    }
+  }
+
+  document.getElementById('cancel').addEventListener('click', () => {
+    stop();
+    if (window.MaliveNative && MaliveNative.cancel) MaliveNative.cancel();
+  });
+
+  start();
+})();
+</script>
+</body>
+</html>

@@ -5,8 +5,8 @@
 param(
     [string]$Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'C:\Users\Administrator\tools\android-sdk' }),
     [string]$Jdk = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { 'C:\Users\Administrator\tools\jdk17\jdk-17.0.21.1+2' }),
-    [string]$Version = '2.4.1',
-    [int]$VersionCode = 241,
+    [string]$Version = '2.4.2',
+    [int]$VersionCode = 242,
     [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -32,7 +32,9 @@ Write-Host '[1/7] aapt2 编译资源'
 if ($LASTEXITCODE -ne 0) { exit 3 }
 
 Write-Host '[2/7] aapt2 链接清单与资源'
-& "$bt\aapt2.exe" link -o "$work\base.apk" -I $jar --manifest "$P\AndroidManifest.xml" -R "$work\res.zip" --java "$work\gen" --min-sdk-version 24 --target-sdk-version 34 --version-code $VersionCode --version-name $Version --auto-add-overlay
+$assetArgs = @()
+if (Test-Path (Join-Path $P 'assets')) { $assetArgs += @('-A', (Join-Path $P 'assets')) }
+& "$bt\aapt2.exe" link -o "$work\base.apk" -I $jar --manifest "$P\AndroidManifest.xml" -R "$work\res.zip" --java "$work\gen" --min-sdk-version 24 --target-sdk-version 34 --version-code $VersionCode --version-name $Version --auto-add-overlay @assetArgs
 if ($LASTEXITCODE -ne 0) { exit 4 }
 
 Write-Host '[3/7] javac 编译 Java 源码'
