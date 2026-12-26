@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " MALIVEApp/2.4.2");
+        s.setUserAgentString(s.getUserAgentString() + " MALIVEApp/2.4.3");
         web.setBackgroundColor(Color.parseColor("#0a0d13"));
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -332,10 +332,10 @@ public class MainActivity extends Activity {
                     if (u != null && "malive.local".equals(u.getHost())) {
                         String path = u.getPath();
                         if (path == null || path.equals("/") || path.equals("/scan.html")) {
-                            return assetResponse("scan.html", "text/html; charset=utf-8");
+                            return assetResponse("scan.html", "text/html");
                         }
                         if (path.equals("/jsqr.js")) {
-                            return assetResponse("jsqr.js", "application/javascript; charset=utf-8");
+                            return assetResponse("jsqr.js", "application/javascript");
                         }
                     }
                     return null;
