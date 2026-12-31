@@ -11,6 +11,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -25,6 +26,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -53,6 +55,13 @@ public class MainActivity extends Activity {
     private static final int REQ_MIC = 102;
     private static final String PREFS = "malink";
     private static final String KEY_URL = "server_url";
+    private static final String KEY_CONFIG_VERSION = "config_version";
+    private static final int CONFIG_VERSION = 246;
+    private static final int DEFAULT_PORT = 8443;
+    // 当前电脑的蒲公英外网组网地址；公网中继上线后可换成域名。
+    private static final String EXTERNAL_HOST = "172.16.1.204";
+    private static final String DEFAULT_EXTERNAL_URL =
+            "https://" + EXTERNAL_HOST + ":" + DEFAULT_PORT + "/";
     private static final String UPDATE_PREFS = "malink_update";
     private static final String KEY_DOWNLOAD_ID = "download_id";
     private static final String KEY_PENDING_APK = "pending_apk";
@@ -79,9 +88,20 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawableResource(android.R.color.background_dark);
         registerDownloadReceiver();
 
-        String saved = prefs().getString(KEY_URL, "");
-        if (saved != null && !saved.trim().isEmpty()) {
-            showWeb(normalizeUrl(saved));
+        SharedPreferences sp = prefs();
+        String saved = sp.getString(KEY_URL, "");
+        int configVersion = sp.getInt(KEY_CONFIG_VERSION, 0);
+        if (configVersion < CONFIG_VERSION || isObsoleteLanUrl(saved)) {
+            saved = DEFAULT_EXTERNAL_URL;
+            sp.edit()
+                    .putString(KEY_URL, saved)
+                    .putInt(KEY_CONFIG_VERSION, CONFIG_VERSION)
+                    .apply();
+        }
+        if (saved == null || saved.trim().isEmpty()) saved = DEFAULT_EXTERNAL_URL;
+        String initialUrl = normalizeUrl(saved);
+        if (initialUrl != null) {
+            showWeb(initialUrl);
         } else {
             showSetup("");
         }
@@ -172,32 +192,31 @@ public class MainActivity extends Activity {
         logo.setGravity(Gravity.CENTER);
         root.addView(logo);
 
-        TextView sub = makeText("手机变电脑的无线麦克风", 14, Color.parseColor("#9aa4b2"), false);
+        TextView sub = makeText("外网/蒲公英连接 · 手机变电脑麦克风", 14, Color.parseColor("#9aa4b2"), false);
         sub.setGravity(Gravity.CENTER);
         sub.setPadding(0, dp(8), 0, dp(24));
         root.addView(sub);
 
-        Button scan = makeButton("扫码添加电脑", Color.parseColor("#d3a766"), Color.BLACK, 19);
+        Button scan = makeButton("扫码添加外网电脑", Color.parseColor("#d3a766"), Color.BLACK, 19);
         scan.setOnClickListener(v -> startScanner());
         root.addView(scan);
 
-        TextView or = makeText("— 或手动输入电脑地址 —", 13, Color.parseColor("#697486"), false);
+        TextView or = makeText("— 或手动输入蒲公英/公网地址 —", 13, Color.parseColor("#697486"), false);
         or.setGravity(Gravity.CENTER);
         or.setPadding(0, dp(24), 0, dp(10));
         root.addView(or);
 
         urlEdit = new EditText(this);
-        urlEdit.setHint("例如 192.168.1.10:8443");
+        urlEdit.setHint("例如 172.16.1.204:8443");
         urlEdit.setSingleLine(true);
         urlEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urlEdit.setTextColor(Color.parseColor("#e9e4d8"));
         urlEdit.setHintTextColor(Color.parseColor("#667080"));
         urlEdit.setBackgroundColor(Color.parseColor("#141a24"));
         urlEdit.setPadding(dp(16), dp(14), dp(16), dp(14));
-        String saved = prefs().getString(KEY_URL, "");
-        if (saved != null && !saved.isEmpty()) {
-            urlEdit.setText(saved.replace("https://", "").replace("http://", ""));
-        }
+        String saved = prefs().getString(KEY_URL, DEFAULT_EXTERNAL_URL);
+        if (saved == null || saved.isEmpty()) saved = DEFAULT_EXTERNAL_URL;
+        urlEdit.setText(saved.replace("https://", "").replace("http://", ""));
         root.addView(urlEdit, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -212,10 +231,10 @@ public class MainActivity extends Activity {
         root.addView(setupMsg);
 
         TextView tips = makeText(
-                "连接前请确认：\n" +
-                "1. 电脑端 MALIVE 已打开，并停留在二维码页面；\n" +
-                "2. 手机和电脑连同一个路由器/Wi-Fi；\n" +
-                "3. 若使用蒲公英等异地组网，手机也要加入同一网络，并输入组网 IP。",
+                "外网连接前请确认：\n" +
+                "1. 电脑端 MALIVE 已打开，新版看门狗会在服务异常时自动恢复；\n" +
+                "2. 手机蒲公英已登录同一账号、显示已连接，并允许 VPN 权限；\n" +
+                "3. 地址使用蒲公英 IP 或公网域名，不能把 192.168 开头的家用内网地址用于手机流量。",
                 12.5f, Color.parseColor("#7f8a9b"), false);
         tips.setPadding(0, dp(24), 0, 0);
         root.addView(tips);
@@ -228,11 +247,23 @@ public class MainActivity extends Activity {
         String raw = urlEdit == null ? "" : urlEdit.getText().toString().trim();
         String url = normalizeUrl(raw);
         if (url == null) {
-            if (setupMsg != null) setupMsg.setText("请输入电脑地址，例如 192.168.1.10:8443");
+            if (setupMsg != null) setupMsg.setText("请输入外网地址，例如 172.16.1.204:8443");
             return;
         }
-        prefs().edit().putString(KEY_URL, url).apply();
+        prefs().edit()
+                .putString(KEY_URL, url)
+                .putInt(KEY_CONFIG_VERSION, CONFIG_VERSION)
+                .apply();
         showWeb(url);
+    }
+
+    private boolean isObsoleteLanUrl(String raw) {
+        String url = normalizeUrl(raw);
+        if (url == null) return false;
+        String host = Uri.parse(url).getHost();
+        if (host == null || EXTERNAL_HOST.equals(host)) return false;
+        // 旧版本默认写入的是家用 Wi-Fi 私网地址；手机流量下不可达，升级后迁移到外网组网地址。
+        return host.startsWith("192.168.");
     }
 
     private String normalizeUrl(String raw) {
@@ -289,6 +320,19 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                // MALIVE 电脑端使用自签名证书；只放行当前用户明确选择/扫码进入的同一主机。
+                String failingUrl = error != null ? String.valueOf(error.getUrl()) : "";
+                String failHost = Uri.parse(failingUrl).getHost();
+                String currentHost = currentUrl == null ? null : Uri.parse(currentUrl).getHost();
+                if (failHost != null && failHost.equals(currentHost)) {
+                    handler.proceed();
+                } else {
+                    handler.cancel();
+                }
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
                 if (request != null && request.isForMainFrame()) {
@@ -315,12 +359,12 @@ public class MainActivity extends Activity {
     private void preflight(final String url) {
         final Uri u = Uri.parse(url);
         final String host = u.getHost();
-        final int port = u.getPort() > 0 ? u.getPort() : 443;
+        final int port = u.getPort() > 0 ? u.getPort() : DEFAULT_PORT;
         if (host == null) return;
         new Thread(() -> {
             boolean reachable = false;
             try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress(host, port), 3000);
+                socket.connect(new InetSocketAddress(host, port), 5000);
                 reachable = true;
             } catch (Exception ignored) {}
             if (!reachable) {
@@ -350,30 +394,69 @@ public class MainActivity extends Activity {
         root.addView(addr);
 
         TextView msg = makeText(
-                "请按下面顺序检查：\n\n" +
-                "1. 电脑端 MALIVE 仍在运行，二维码页面没有关闭；\n" +
-                "2. 手机 Wi-Fi 和电脑是同一个路由器，不要只使用 5G 流量；\n" +
-                "3. 如果路由器开启了“AP 隔离/访客网络”，请关闭，或让手机连接主 Wi-Fi；\n" +
-                "4. 如果使用蒲公英/异地组网，手机要加入同一个组网，并改用蒲公英 IP；\n" +
-                "5. 电脑防火墙首次弹窗时选择“允许访问”。\n\n" +
+                "当前按外网链路排查：\n\n" +
+                "1. 打开手机蒲公英，确认已连接、VPN 授权已允许，并保持后台运行；\n" +
+                "2. 确认手机和电脑蒲公英登录的是同一账号/同一组网；\n" +
+                "3. 外网地址应为蒲公英 IP 或公网域名，当前内置地址是 " + EXTERNAL_HOST + "；\n" +
+                "4. 如果填写的是 192.168 开头地址，手机使用流量时一定无法直达，请重新扫外网二维码；\n" +
+                "5. 电脑端 MALIVE 服务异常时新版看门狗会自动重启，防火墙需允许 8443 端口。\n\n" +
                 "底层错误：" + (detail == null ? "TIMEOUT" : detail),
                 14, Color.parseColor("#c4cbd6"), false);
         root.addView(msg);
 
-        Button retry = makeButton("重新连接", Color.parseColor("#d3a766"), Color.BLACK, 17);
+        if (canOpenPgyClient()) {
+            Button pgy = makeButton("打开蒲公英检查连接", Color.parseColor("#1b2a24"),
+                    Color.parseColor("#9fe0b8"), 15);
+            pgy.setOnClickListener(v -> openPgyClient());
+            root.addView(pgy);
+        }
+
+        Button retry = makeButton("重新检测并连接", Color.parseColor("#d3a766"), Color.BLACK, 17);
         retry.setOnClickListener(v -> {
             if (url != null) showWeb(url);
             else showSetup("");
         });
         root.addView(retry);
 
-        Button edit = makeButton("返回修改地址 / 重新扫码", Color.parseColor("#243044"),
+        Button edit = makeButton("修改外网地址 / 重新扫码", Color.parseColor("#243044"),
                 Color.parseColor("#f0d9a8"), 15);
         edit.setOnClickListener(v -> showSetup(""));
         root.addView(edit);
 
         errorView = scroll;
         setContentView(errorView);
+    }
+
+    private Intent pgyLaunchIntent() {
+        PackageManager pm = getPackageManager();
+        String[] packages = new String[]{
+                "com.oray.pgy.ent",
+                "com.oray.pgyvisitor",
+                "com.oray.pgy",
+                "com.oray.pgyvpn"
+        };
+        for (String pkg : packages) {
+            try {
+                Intent intent = pm.getLaunchIntentForPackage(pkg);
+                if (intent != null) return intent;
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    private boolean canOpenPgyClient() {
+        return pgyLaunchIntent() != null;
+    }
+
+    private void openPgyClient() {
+        Intent intent = pgyLaunchIntent();
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } else {
+            Toast.makeText(this, "未找到蒲公英客户端，请先打开蒲公英连接后返回 MALIVE",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private void ensureMicPermission() {
@@ -404,16 +487,27 @@ public class MainActivity extends Activity {
         else showSetup("");
     }
 
+    private String firstJsonString(JSONObject o, String... keys) {
+        for (String key : keys) {
+            String value = o.optString(key, "");
+            if (value != null && !value.trim().isEmpty() && !"null".equals(value)) {
+                return value.trim();
+            }
+        }
+        return "";
+    }
+
     private String parseQr(String raw) {
         if (raw == null) return null;
         String text = raw.trim();
         try {
             if (text.startsWith("{")) {
                 JSONObject o = new JSONObject(text);
-                String direct = o.optString("url", "");
+                String direct = firstJsonString(o, "external_url", "externalUrl", "public_url", "url");
                 if (!direct.isEmpty()) return normalizeUrl(direct);
-                String ip = o.optString("ip", o.optString("host", ""));
-                int port = o.optInt("port", 8443);
+                String ip = firstJsonString(o, "external_ip", "externalIp", "pgy_ip", "pgyIp",
+                        "public_ip", "publicIp", "ip", "host");
+                int port = o.optInt("port", DEFAULT_PORT);
                 if (!ip.isEmpty()) return normalizeUrl("https://" + ip + ":" + port + "/");
             }
         } catch (Exception ignored) {}

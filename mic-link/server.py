@@ -103,19 +103,99 @@ def lan_ip():
         s.close()
 
 
+def local_ipv4_addresses():
+    """枚举本机 IPv4；没有 psutil 时用默认路由和蒲公英网段路由兜底。"""
+    ips = {"127.0.0.1"}
+    try:
+        import psutil
+        for addrs in psutil.net_if_addrs().values():
+            for addr in addrs:
+                if getattr(addr, "family", None) == socket.AF_INET:
+                    ip = addr.address
+                    if ip and not ip.startswith("169.254."):
+                        ips.add(ip)
+    except Exception:
+        pass
+    for target in ("8.8.8.8", "172.16.0.1", "10.8.0.1"):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((target, 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("169.254."):
+                ips.add(ip)
+        except Exception:
+            pass
+        finally:
+            s.close()
+    return sorted(ips)
+
+
+def external_ip():
+    """外网配对优先使用蒲公英/SD-WAN 虚拟网卡地址，其次使用默认出口地址。"""
+    try:
+        import psutil
+        keywords = ("oray", "pgy", "sdwan", "vpn", "tailscale", "wireguard", "tun", "tap")
+        for name, addrs in psutil.net_if_addrs().items():
+            low = str(name).lower()
+            if any(k in low for k in keywords):
+                for addr in addrs:
+                    if getattr(addr, "family", None) == socket.AF_INET:
+                        ip = addr.address
+                        if ip and not ip.startswith(("127.", "169.254.")):
+                            return ip
+    except Exception:
+        pass
+    for target in ("172.16.0.1", "10.8.0.1"):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((target, 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith(("127.", "169.254.")):
+                return ip
+        except Exception:
+            pass
+        finally:
+            s.close()
+    return lan_ip()
+
+
 def ensure_cert(ip):
     cert_p, key_p = BASE / "cert.pem", BASE / "key.pem"
-    if cert_p.exists() and key_p.exists():
-        return cert_p, key_p
     from cryptography import x509
     from cryptography.x509.oid import NameOID
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Malink")])
-    san = [x509.DNSName("localhost"),
-           x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
-           x509.IPAddress(ipaddress.ip_address(ip))]
+
+    need_generate = not (cert_p.exists() and key_p.exists())
+    if not need_generate:
+        try:
+            old_cert = x509.load_pem_x509_certificate(cert_p.read_bytes())
+            san = old_cert.extensions.get_extension_for_class(
+                x509.SubjectAlternativeName).value
+            san_ips = set(san.get_values_for_type(x509.IPAddress))
+            if ipaddress.ip_address(ip) not in san_ips:
+                need_generate = True
+        except Exception:
+            need_generate = True
+
+    if not need_generate:
+        return cert_p, key_p
+
+    if key_p.exists():
+        try:
+            key = serialization.load_pem_private_key(key_p.read_bytes(), password=None)
+        except Exception:
+            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    else:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "MALIVE")])
+    san = [x509.DNSName("localhost")]
+    for item in sorted(set(local_ipv4_addresses() + [ip])):
+        try:
+            san.append(x509.IPAddress(ipaddress.ip_address(item)))
+        except Exception:
+            pass
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (x509.CertificateBuilder()
             .subject_name(name).issuer_name(name)
@@ -130,7 +210,7 @@ def ensure_cert(ip):
         serialization.Encoding.PEM,
         serialization.PrivateFormat.TraditionalOpenSSL,
         serialization.NoEncryption()))
-    print("已生成自签名证书 cert.pem / key.pem")
+    print("已更新自签名证书 SAN：%s" % ip)
     return cert_p, key_p
 
 
@@ -1153,6 +1233,8 @@ def tray_status():
         "peer": (latest or {}).get("peer", ""),
         "name": NET.get("name", ""),
         "ip": NET.get("ip", ""),
+        "external_ip": NET.get("external_ip", NET.get("ip", "")),
+        "network_mode": "external-first",
         "port": PORT,
         "ts": time.time(),
     }
@@ -1160,8 +1242,14 @@ def tray_status():
 
 def qr_png():
     import qrcode
-    payload = json.dumps({"malink": 1, "ip": NET["ip"], "port": PORT,
-                          "name": NET["name"]}, ensure_ascii=False)
+    payload = json.dumps({
+        "malink": 1,
+        "ip": NET["ip"],
+        "external_ip": NET.get("external_ip", NET["ip"]),
+        "port": PORT,
+        "network": "external-vpn-or-public",
+        "name": NET["name"],
+    }, ensure_ascii=False)
     img = qrcode.make(payload, box_size=10, border=2)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -1396,8 +1484,12 @@ async def main():
         print(wincompat.log_line())
     except Exception:
         pass
-    ip = lan_ip()
+    lan = lan_ip()
+    ip = external_ip()
+    NET["lan_ip"] = lan
+    NET["external_ip"] = ip
     NET["ip"] = ip
+    NET["network_mode"] = "external-first"
     NET["id"] = "%s:%d" % (ip, PORT)
     if NAME:
         NET["name"] = NAME

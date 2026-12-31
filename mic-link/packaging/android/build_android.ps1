@@ -5,8 +5,9 @@
 param(
     [string]$Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'C:\Users\Administrator\tools\android-sdk' }),
     [string]$Jdk = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { 'C:\Users\Administrator\tools\jdk17\jdk-17.0.21.1+2' }),
-    [string]$Version = '2.4.5',
-    [int]$VersionCode = 245,
+    [string]$Version = '2.4.6',
+    [int]$VersionCode = 246,
+    [string]$Python = 'C:\Users\Administrator\AppData\Local\Doubao\User Data\sandbox_runtime\bases\443d029cf52a32ab98529bf54f395ce1\python\python.exe',
     [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -49,8 +50,14 @@ if ($LASTEXITCODE -ne 0) { exit 6 }
 if (-not (Test-Path "$work\dex\classes.dex")) { Write-Host 'd8 未产出 classes.dex'; exit 6 }
 
 Write-Host '[5/7] 把 classes.dex 写入 APK'
-$py = (Get-Command python -ErrorAction SilentlyContinue)
-$pyExe = if ($py) { $py.Source } else { 'C:\Users\Administrator\AppData\Local\Doubao\User Data\sandbox_runtime\bases\443d029cf52a32ab98529bf54f395ce1\python\python.exe' }
+$pyExe = $Python
+if (-not (Test-Path -LiteralPath $pyExe)) {
+    $pyCmd = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($pyCmd -and $pyCmd.Source -and (Test-Path -LiteralPath $pyCmd.Source)) {
+        $pyExe = $pyCmd.Source
+    }
+}
+if (-not (Test-Path -LiteralPath $pyExe)) { Write-Host "缺少 Python: $pyExe"; exit 10 }
 & $pyExe -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'a',zipfile.ZIP_DEFLATED); z.write(sys.argv[2],'classes.dex'); z.close()" "$work\base.apk" "$work\dex\classes.dex"
 if ($LASTEXITCODE -ne 0) { exit 7 }
 

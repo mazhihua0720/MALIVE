@@ -106,13 +106,17 @@ def self_info():
     except Exception:
         pass
     ip = "127.0.0.1"
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-    except Exception:
-        pass
+    for probe in ("172.16.0.1", "10.8.0.1", "8.8.8.8"):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect((probe, 80))
+            candidate = s.getsockname()[0]
+            s.close()
+            if candidate and not candidate.startswith(("127.", "169.254.")):
+                ip = candidate
+                break
+        except Exception:
+            pass
     name = socket.gethostname()
     try:
         p = BASE / "name.txt"
@@ -323,7 +327,7 @@ class QrWindow(QWidget):
         elif not self.closing:
             self.connected = False
             self.lb_tip.setText("等待手机扫码连接…")
-            self.lb_sub.setText("如果手机提示超时，请确认同一 Wi-Fi 或蒲公英组网")
+            self.lb_sub.setText("外网连接时，请确认手机蒲公英已连接且与电脑在同一组网")
 
     def open_page(self):
         webbrowser.open("https://%s:%s/" % (self.info["ip"], self.info["port"]))
