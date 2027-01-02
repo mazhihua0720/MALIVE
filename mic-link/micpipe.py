@@ -21,6 +21,17 @@ def _ffmpeg_exe():
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
+def _hidden_win_kwargs():
+    """Windows 下给 ffmpeg 子进程加 CREATE_NO_WINDOW，避免弹出黑色控制台/Windows Terminal 窗口。"""
+    if not sys.platform.startswith("win"):
+        return {}
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0   # SW_HIDE
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            "startupinfo": si}
+
+
 # ---------------- Ogg 封装（Opus） ----------------
 def _crc_table():
     tab = []
@@ -113,7 +124,7 @@ class OpusPipeline:
                "-af", af, "-f", "s16le", "-ar", str(RATE), "-ac", "1", "pipe:1"]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, bufsize=0,
-                                     cwd=str(BASE))
+                                     cwd=str(BASE), **_hidden_win_kwargs())
         self.silence = self._make_silence()
         self._writer.start()
         self._reader.start()
@@ -125,7 +136,8 @@ class OpusPipeline:
                 [_ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
                  "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "0.1",
                  "-c:a", "libopus", "-b:a", "24000", "-frame_duration", "20",
-                 "-f", "ogg", "pipe:1"], capture_output=True, cwd=str(BASE))
+                 "-f", "ogg", "pipe:1"], capture_output=True, cwd=str(BASE),
+                **_hidden_win_kwargs())
             data = r.stdout
             i = 0
             while i + 27 <= len(data):
