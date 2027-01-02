@@ -1806,8 +1806,22 @@ def rotate_runtime_log(path, limit_bytes=2_000_000):
         pass
 
 
+def hide_console_window():
+    """隐藏本进程附带的控制台黑窗（即使被 python.exe 或计划任务启动），保持服务后台运行。"""
+    if not sys.platform.startswith("win") or "--console" in sys.argv:
+        return
+    try:
+        import ctypes
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)   # SW_HIDE
+    except Exception:
+        pass
+
+
 def run():
     global PORT, NAME, NO_UPDATE, CENTRAL
+    hide_console_window()
     args = sys.argv[1:]
     for i, a in enumerate(args):
         if a == "--port" and i + 1 < len(args):

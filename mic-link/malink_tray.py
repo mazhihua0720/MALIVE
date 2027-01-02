@@ -38,6 +38,19 @@ except Exception:
     wincompat = None
 
 
+def hide_console_window():
+    """隐藏本进程附带的控制台黑窗（即使被用 python.exe 启动），不退出进程、不影响托盘与后台服务。"""
+    if sys.platform != "win32" or "--console" in sys.argv:
+        return
+    try:
+        import ctypes
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)   # SW_HIDE
+    except Exception:
+        pass
+
+
 def sys_log(msg):
     try:
         with open(BASE / "tray.log", "a", encoding="utf-8") as fp:
@@ -731,6 +744,7 @@ def run_pystray():
 
 
 def run():
+    hide_console_window()
     if "--server" in sys.argv:       # 打包 exe 的服务模式：只跑服务，不起托盘
         import server
         server.run()

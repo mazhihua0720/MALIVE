@@ -52,6 +52,18 @@ except Exception:
     except Exception:
         pass
 
+def hide_console_window():
+    """隐藏本进程附带的控制台黑窗，保留语音调度功能在后台运行。"""
+    if sys.platform != "win32" or "--console" in sys.argv:
+        return
+    try:
+        hwnd = user32.GetConsoleWindow()
+        if hwnd:
+            user32.ShowWindow(hwnd, 0)   # SW_HIDE
+    except Exception:
+        pass
+
+
 log = logging.getLogger("voice_router")
 log.setLevel(logging.INFO)
 _h = RotatingFileHandler(LOG_PATH, maxBytes=1024 * 512, backupCount=2, encoding="utf-8")
@@ -902,6 +914,7 @@ def load_kws():
 
 
 def main():
+    hide_console_window()
     log.info("==== Malink 语音调度器启动 ====")
     kws = load_kws()
 
