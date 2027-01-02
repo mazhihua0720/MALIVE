@@ -4,7 +4,7 @@
 电脑自动发现 + 手机扫电脑二维码手动添加（可改名），一键切换接收电脑。
 运行: python server.py [--port 8443] [--name 电脑名]
 """
-import asyncio, json, ssl, socket, ipaddress, datetime, pathlib, queue, sys, io, struct, time, collections
+import asyncio, json, ssl, socket, ipaddress, datetime, pathlib, queue, sys, io, struct, time, collections, traceback
 from urllib.parse import urlparse, parse_qs, quote
 import numpy as np
 import sounddevice as sd
@@ -30,6 +30,9 @@ PREBUFFER = 4800
 audio_q = queue.Queue(maxsize=120)
 reservoir = np.zeros(0, dtype=np.int16)
 PIPE = None
+AUDIO = {"ok": False, "device": "", "error": "", "attempts": 0, "last_recover": 0.0}
+audio_stream = None
+audio_lock = None
 
 
 def start_pipe():
@@ -90,6 +93,79 @@ def find_output_device():
         _, i, nm, api = candidates[0]
         return i, nm + " [" + api + "]"
     return None, None
+
+
+def open_audio_stream():
+    """打开虚拟声卡输出流。设备缺失/被占用时不拖垮 HTTP/WebSocket 主服务，
+    由 audio_supervisor 后续重试，并通过 /api/health 暴露错误。"""
+    global audio_stream
+    AUDIO["attempts"] = int(AUDIO.get("attempts", 0)) + 1
+    try:
+        dev, name = find_output_device()
+        if dev is None:
+            AUDIO.update({
+                "ok": False,
+                "device": "",
+                "error": "未找到 CABLE Input/VB-Cable 等虚拟声卡输出设备",
+            })
+            return None
+
+        old = audio_stream
+        audio_stream = None
+        if old is not None:
+            try:
+                old.stop()
+                old.close()
+            except Exception:
+                pass
+
+        stream = sd.OutputStream(samplerate=RATE_OUT, channels=1, dtype="int16",
+                                 device=dev, blocksize=CHUNK,
+                                 callback=callback, latency="low")
+        stream.start()
+        audio_stream = stream
+        AUDIO.update({
+            "ok": True,
+            "device": name,
+            "error": "",
+            "last_recover": time.time(),
+        })
+        print("[音频] 输出设备已就绪:", name)
+        return stream
+    except Exception as e:
+        AUDIO.update({"ok": False, "device": "", "error": "%s: %s" % (type(e).__name__, e)})
+        print("[音频] 输出流启动失败，主服务继续运行，稍后自动重试:", AUDIO["error"])
+        try:
+            if audio_stream is not None:
+                audio_stream.close()
+        except Exception:
+            pass
+        audio_stream = None
+        return None
+
+
+async def audio_supervisor():
+    """设备拔出、驱动重启或独占释放后自动重建输出流。"""
+    global audio_lock
+    if audio_lock is None:
+        audio_lock = asyncio.Lock()
+    last_fail = 0.0
+    while True:
+        try:
+            unhealthy = (
+                audio_stream is None or
+                getattr(audio_stream, "stopped", False) or
+                not getattr(audio_stream, "active", True)
+            )
+            if unhealthy and time.time() - last_fail >= 8:
+                async with audio_lock:
+                    await asyncio.to_thread(open_audio_stream)
+                    if not AUDIO.get("ok"):
+                        last_fail = time.time()
+        except Exception as e:
+            last_fail = time.time()
+            print("[音频] 自愈守护异常:", type(e).__name__, e)
+        await asyncio.sleep(5 if AUDIO.get("ok") else 15)
 
 
 def lan_ip():
@@ -1236,6 +1312,9 @@ def tray_status():
         "external_ip": NET.get("external_ip", NET.get("ip", "")),
         "network_mode": "external-first",
         "port": PORT,
+        "audio_ok": bool(AUDIO.get("ok")),
+        "audio_device": AUDIO.get("device", ""),
+        "audio_error": AUDIO.get("error", ""),
         "ts": time.time(),
     }
 
@@ -1285,7 +1364,7 @@ def http_bytes(body, ctype):
 
 def access_log(connection, request, path):
     """记录手机侧关键请求；托盘高频轮询不写，避免日志被本机请求刷满。"""
-    if path in ("/api/tray", "/api/stats", "/api/route", "/api/pcs", "/favicon.ico"):
+    if path in ("/api/health", "/api/tray", "/api/stats", "/api/route", "/api/pcs", "/favicon.ico"):
         return
     try:
         peer = getattr(connection, "remote_address", None)
@@ -1312,6 +1391,20 @@ async def process_request(connection, request):
     if u.path == "/api/pcs":
         resp = connection.respond(HTTPStatus.OK, json.dumps(roster(), ensure_ascii=False))
         resp.headers["Content-Type"] = "application/json; charset=utf-8"
+        return resp
+    if u.path == "/api/health":
+        health = {
+            "ok": True,
+            "ts": time.time(),
+            "port": PORT,
+            "audio_ok": bool(AUDIO.get("ok")),
+            "audio_device": AUDIO.get("device", ""),
+            "audio_error": AUDIO.get("error", ""),
+            "clients": len(LIVE),
+        }
+        resp = connection.respond(HTTPStatus.OK, json.dumps(health, ensure_ascii=False))
+        resp.headers["Content-Type"] = "application/json; charset=utf-8"
+        resp.headers["Cache-Control"] = "no-store"
         return resp
     if u.path == "/api/tray":
         resp = connection.respond(HTTPStatus.OK, json.dumps(tray_status(), ensure_ascii=False))
@@ -1502,15 +1595,8 @@ async def main():
     cert, key = ensure_cert(ip)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
-    dev, name = find_output_device()
-    if dev is None:
-        print("!! 未找到 CABLE Input，暂用默认扬声器")
-    else:
-        print("输出设备:", name)
-    stream = sd.OutputStream(samplerate=RATE_OUT, channels=1, dtype="int16",
-                             device=dev, blocksize=CHUNK,
-                             callback=callback, latency="low")
-    stream.start()
+    open_audio_stream()
+    loop.create_task(audio_supervisor())
     loop.create_task(beacon_task())
     loop.create_task(probe_task())
     loop.create_task(update_task())
@@ -1524,6 +1610,19 @@ async def main():
         print("本机添加二维码: https://%s:%d/qr" % (ip, PORT))
         print("=" * 46)
         await asyncio.Future()
+
+
+def rotate_runtime_log(path, limit_bytes=2_000_000):
+    """启动时轮转 server.log，避免长期运行把系统盘写满。"""
+    try:
+        p = pathlib.Path(path)
+        if p.exists() and p.stat().st_size > limit_bytes:
+            archive = p.with_name(p.name + ".1")
+            if archive.exists():
+                archive.unlink()
+            p.replace(archive)
+    except Exception:
+        pass
 
 
 def run():
@@ -1540,8 +1639,9 @@ def run():
             CENTRAL = args[i + 1]
         if a == "--test-route" and i + 1 < len(args):
             LINK["force"] = set(x.strip() for x in args[i + 1].split(",") if x.strip())
-    log = open(BASE / ("server.log" if PORT == 8443 else "server-%d.log" % PORT),
-               "a", encoding="utf-8", buffering=1)
+    log_path = BASE / ("server.log" if PORT == 8443 else "server-%d.log" % PORT)
+    rotate_runtime_log(log_path)
+    log = open(log_path, "a", encoding="utf-8", buffering=1)
     sys.stdout = log
     sys.stderr = log
     print("==== 服务启动 %s 端口 %d ====" % (
@@ -1550,6 +1650,10 @@ def run():
         asyncio.run(main())
     except KeyboardInterrupt:
         print("已退出")
+    except Exception:
+        print("[致命] 服务异常退出，等待看门狗重启：")
+        print(traceback.format_exc())
+        raise
 
 
 if __name__ == "__main__":

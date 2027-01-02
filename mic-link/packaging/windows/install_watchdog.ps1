@@ -10,6 +10,10 @@ $Target = Join-Path $ToolsDir 'malive_watchdog.ps1'
 $Vbs = Join-Path $ToolsDir 'malive_watchdog_hidden.vbs'
 $StartupDir = [Environment]::GetFolderPath('Startup')
 $Lnk = Join-Path $StartupDir 'MALIVEWatchdog.lnk'
+$DoctorSource = Join-Path $Here 'malive_doctor.ps1'
+$DoctorTarget = Join-Path $ToolsDir 'malive_doctor.ps1'
+$DesktopDir = [Environment]::GetFolderPath('Desktop')
+$DoctorLnk = Join-Path $DesktopDir 'MALIVE一键诊断.lnk'
 
 if (-not (Test-Path -LiteralPath $Source)) { throw "缺少看门狗源文件: $Source" }
 New-Item -ItemType Directory -Force -Path $ToolsDir | Out-Null
@@ -40,6 +44,17 @@ $shortcut.Arguments = '"' + $Vbs + '"'
 $shortcut.WorkingDirectory = $ToolsDir
 $shortcut.Description = 'MALIVE service health watchdog'
 $shortcut.Save()
+
+if (Test-Path -LiteralPath $DoctorSource) {
+    Copy-Item -LiteralPath $DoctorSource -Destination $DoctorTarget -Force
+    $doctorInner = '-NoProfile -ExecutionPolicy Bypass -File C:\Users\Administrator\tools\malive_doctor.ps1 -Repair'
+    $doctorShortcut = $shell.CreateShortcut($DoctorLnk)
+    $doctorShortcut.TargetPath = 'powershell.exe'
+    $doctorShortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command `"Start-Process powershell -Verb RunAs -ArgumentList '$doctorInner'`""
+    $doctorShortcut.WorkingDirectory = $ToolsDir
+    $doctorShortcut.Description = 'MALIVE 一键诊断与安全修复'
+    $doctorShortcut.Save()
+}
 
 Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$Vbs`"" -WindowStyle Hidden
 Start-Sleep -Seconds 3
