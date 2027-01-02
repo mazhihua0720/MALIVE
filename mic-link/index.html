@@ -114,7 +114,22 @@ if (location.protocol === 'file:') {
   .switch input:checked + .slider { background: linear-gradient(120deg, #d3b078, #b28d55); border-color: rgba(240,217,168,.6); }
   .switch input:checked + .slider:before { transform: translateX(20px); }
 
-  .pcs-label { font-size: 10px; letter-spacing: .3em; color: var(--muted); margin: 20px 0 8px; }
+  .pcs-label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 20px 0 8px; }
+  .pcs-label { font-size: 10px; letter-spacing: .3em; color: var(--muted); }
+  .pcs-refresh {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+    border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.035);
+    color: var(--muted); font-size: 10px; letter-spacing: .08em; cursor: pointer;
+    font-family: inherit; transition: border-color .2s, color .2s, background .2s;
+  }
+  .pcs-refresh:hover { color: var(--gold2); border-color: rgba(211,176,120,.45); background: rgba(211,176,120,.08); }
+  .pcs-refresh:disabled { opacity: .62; cursor: wait; }
+  .refresh-spinner {
+    width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid rgba(211,176,120,.28);
+    border-top-color: var(--gold2); display: none; animation: spin .7s linear infinite;
+  }
+  .pcs-refresh.loading .refresh-spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .pcs {
     display: flex; gap: 8px; align-items: center; width: 100%; max-width: 360px;
     overflow-x: auto; padding: 4px 2px 8px; scrollbar-width: none;
@@ -134,6 +149,18 @@ if (location.protocol === 'file:') {
     color: var(--gold2); border-color: rgba(211,176,120,.65);
     box-shadow: 0 0 0 3px rgba(211,176,120,.12), 0 0 24px rgba(211,176,120,.18);
   }
+  .pc.connected {
+    color: #b9f5d2; border-color: rgba(67,224,131,.55);
+    box-shadow: 0 0 0 3px rgba(67,224,131,.10), 0 0 22px rgba(67,224,131,.14);
+  }
+  .pc.connected .dot { background: var(--jade); box-shadow: 0 0 8px rgba(67,224,131,.8); }
+  .pc.connecting { color: var(--gold2); border-color: rgba(211,176,120,.55); }
+  .pc.connecting .dot {
+    background: var(--gold2); animation: spin .8s linear infinite;
+    border: 1.5px solid rgba(240,217,168,.25); border-top-color: var(--gold2);
+  }
+  .pc.busy { pointer-events: none; opacity: .72; }
+  .pc .state-tag { font-size: 9px; letter-spacing: .08em; opacity: .78; }
   .pc.add { color: var(--gold); border-style: dashed; border-color: rgba(211,176,120,.4); font-size: 15px; padding: 6px 14px; }
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 
@@ -270,7 +297,13 @@ if (location.protocol === 'file:') {
     </label>
   </div>
 
-  <div class="pcs-label" data-i18n="pcs_label">接收电脑 · 点按切换</div>
+  <div class="pcs-label-row">
+    <span class="pcs-label" data-i18n="pcs_label">接收电脑 · 点按切换</span>
+    <button id="refreshPcsBtn" class="pcs-refresh" type="button" aria-label="刷新电脑列表">
+      <span class="refresh-spinner" aria-hidden="true"></span>
+      <span class="refresh-text" data-i18n="pcs_refresh">刷新</span>
+    </button>
+  </div>
   <div class="pcs" id="pcs"></div>
 
   <button id="helpBtn" type="button">使用帮助 <span class="arr">▾</span></button>
@@ -329,6 +362,9 @@ if (location.protocol === 'file:') {
       mic_off: '麦克风未开', mic_on: '麦克风已开', mic_rel: '麦克风已释放',
       mic_denied: '麦克风被拒绝', mic_taken: '麦克风被系统占用',
       hold: '按住说话', mode: '常开模式 · 一直收音', pcs_label: '接收电脑 · 点按切换',
+      pcs_refresh: '刷新', pcs_refreshing: '刷新中', pcs_connecting: '连接中',
+      pcs_connected: '已连接', pcs_switching: '切换中', switch_ok: '已切换到：{p}',
+      switch_fail: '切换失败，请确认目标电脑在线后重试',
       help: '使用帮助', self: '（本机）', add_aria: '扫码添加电脑',
       mail: '作者邮箱：',
       step1: '点大按钮，允许麦克风',
@@ -357,6 +393,9 @@ if (location.protocol === 'file:') {
       mic_off: 'Mic off', mic_on: 'Mic on', mic_rel: 'Mic released',
       mic_denied: 'Mic denied', mic_taken: 'Mic taken by system',
       hold: 'Hold to talk', mode: 'Always-on · keep listening', pcs_label: 'Receiving PC · tap to switch',
+      pcs_refresh: 'Refresh', pcs_refreshing: 'Refreshing', pcs_connecting: 'Connecting',
+      pcs_connected: 'Connected', pcs_switching: 'Switching', switch_ok: 'Switched to: {p}',
+      switch_fail: 'Switch failed. Make sure the target PC is online and try again.',
       help: 'Help', self: ' (this PC)', add_aria: 'Scan to add a PC',
       mail: 'Author email: ',
       step1: 'Tap the big button, allow the mic',
@@ -410,6 +449,8 @@ if (location.protocol === 'file:') {
     document.getElementById('langBtn').textContent = lang === 'zh' ? 'English' : '中文';
     reloadConnBtn.textContent = t('refresh_conn');
     restartPcBtn.textContent = t('restart_pc');
+    const refreshText = document.querySelector('.refresh-text');
+    if (refreshText) refreshText.textContent = pcsLoading ? t('pcs_refreshing') : t('pcs_refresh');
     if (updShown) document.getElementById('updBanner').textContent = t('upd');
     ptt.setAttribute('aria-label', t('hold'));
     if (!cConn._k) setChip(cConn, 'conn_off', '');
@@ -421,7 +462,7 @@ if (location.protocol === 'file:') {
   }
 
   let ws = null, wsOk = false;
-  const PAGE_BUILD = 20270102;
+  const PAGE_BUILD = 2027010202;
   let updShown = false;
   function showUpd() {
     updShown = true;
@@ -556,6 +597,11 @@ if (location.protocol === 'file:') {
     };
   }
   function send(obj) { if (wsOk) ws.send(JSON.stringify(obj)); }
+  async function waitWsOpen(timeout = 3000) {
+    const deadline = Date.now() + timeout;
+    while (!wsOk && Date.now() < deadline) await new Promise(r => setTimeout(r, 100));
+    return wsOk;
+  }
   setInterval(() => send({type:'ping', t: Date.now()}), 2000);
 
   /* 弱网自适应：RTT 高/发送积压 → 降码率；持续顺畅 → 升码率 */
@@ -723,36 +769,92 @@ if (location.protocol === 'file:') {
 
   /* ---- 接收电脑切换条 + 扫码添加 ---- */
   const pcsEl = document.getElementById('pcs');
-  async function loadPcs() {
+  const refreshPcsBtn = document.getElementById('refreshPcsBtn');
+  const refreshPcsText = refreshPcsBtn.querySelector('.refresh-text');
+  let pcsLoading = false;
+  let switchingId = null;
+
+  function renderPcs(d) {
+    pcsEl.innerHTML = '';
+    (d.pcs || []).forEach(p => {
+      const selected = p.id === d.target;
+      const connecting = selected && !p.self && !p.route_connected;
+      const connected = selected && p.route_connected;
+      const busy = switchingId === p.id;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pc'
+        + (selected ? ' sel' : '')
+        + (connected ? ' connected' : '')
+        + (connecting || busy ? ' connecting' : '')
+        + (p.live ? ' live' : '')
+        + (p.online ? '' : ' off')
+        + (busy ? ' busy' : '');
+      const dot = document.createElement('span'); dot.className = 'dot';
+      const tx = document.createElement('span');
+      tx.textContent = p.name + (p.self ? t('self') : '');
+      b.append(dot, tx);
+      if (busy || connecting) {
+        const tag = document.createElement('span');
+        tag.className = 'state-tag';
+        tag.textContent = busy ? t('pcs_switching') : t('pcs_connecting');
+        b.appendChild(tag);
+      }
+      b.addEventListener('click', () => switchPc(p.id, p.name));
+      pcsEl.appendChild(b);
+    });
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'pc add';
+    add.textContent = '＋';
+    add.setAttribute('aria-label', t('add_aria'));
+    add.addEventListener('click', openScan);
+    pcsEl.appendChild(add);
+  }
+
+  async function loadPcs(manual = false) {
+    if (pcsLoading || switchingId) return;
+    pcsLoading = true;
+    refreshPcsBtn.classList.toggle('loading', manual);
+    refreshPcsBtn.disabled = manual;
+    refreshPcsText.textContent = manual ? t('pcs_refreshing') : t('pcs_refresh');
     try {
       const r = await fetch('/api/pcs', {cache: 'no-store'});
       const d = await r.json();
-      pcsEl.innerHTML = '';
-      d.pcs.forEach(p => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'pc' + (p.id === d.target ? ' sel' : '') + (p.live ? ' live' : '') + (p.online ? '' : ' off');
-        const dot = document.createElement('span'); dot.className = 'dot';
-        const tx = document.createElement('span');
-        tx.textContent = p.name + (p.self ? t('self') : '');
-        b.append(dot, tx);
-        b.addEventListener('click', async () => {
-          try { await fetch('/api/select?id=' + encodeURIComponent(p.id), {cache: 'no-store'}); } catch(e){}
-          loadPcs();
-        });
-        pcsEl.appendChild(b);
-      });
-      const add = document.createElement('button');
-      add.type = 'button';
-      add.className = 'pc add';
-      add.textContent = '＋';
-      add.setAttribute('aria-label', t('add_aria'));
-      add.addEventListener('click', openScan);
-      pcsEl.appendChild(add);
-    } catch(e){}
+      renderPcs(d);
+    } catch(e) {
+      if (manual) toast(t('switch_fail'));
+    } finally {
+      pcsLoading = false;
+      refreshPcsBtn.classList.remove('loading');
+      refreshPcsBtn.disabled = false;
+      refreshPcsText.textContent = t('pcs_refresh');
+    }
   }
+
+  async function switchPc(id, name) {
+    if (switchingId || pcsLoading) return false;
+    switchingId = id;
+    try {
+      const r = await fetch('/api/select?id=' + encodeURIComponent(id), {cache: 'no-store'});
+      const d = await r.json();
+      if (!d.ok || d.route_connected === false) throw new Error('route not ready');
+      await loadPcs(false);
+      toast(t('switch_ok', {p: name}));
+      return true;
+    } catch(e) {
+      await loadPcs(false);
+      toast(t('switch_fail'));
+      return false;
+    } finally {
+      switchingId = null;
+      await loadPcs(false);
+    }
+  }
+
+  refreshPcsBtn.addEventListener('click', () => loadPcs(true));
   loadPcs();
-  setInterval(loadPcs, 3000);
+  setInterval(() => loadPcs(false), 3000);
 
   const ovAdd = document.getElementById('ovAdd');
   const paneScan = document.getElementById('paneScan');
@@ -840,16 +942,19 @@ if (location.protocol === 'file:') {
   }
   async function addAndSwitch(name, ip, port) {
     try {
+      if (!(await waitWsOpen())) throw new Error('websocket not ready');
       const r = await fetch('/api/add?name=' + encodeURIComponent(name) + '&ip=' + encodeURIComponent(ip) + '&port=' + encodeURIComponent(port), {cache: 'no-store'});
       const d = await r.json();
-      if (!d.ok) throw 0;
+      if (!d.ok) throw new Error('add failed');
       const list = await (await fetch('/api/pcs', {cache: 'no-store'})).json();
       const hit = (list.pcs || []).find(p => p.ip === ip && String(p.port) === String(port));
-      if (hit) await fetch('/api/select?id=' + encodeURIComponent(hit.id), {cache: 'no-store'});
-      loadPcs();
+      if (!hit) throw new Error('target not found');
+      const ok = await switchPc(hit.id, name);
+      if (!ok) throw new Error('route not ready');
       closeAdd();
-      toast(t('addedSwitch', {p: name}));
-    } catch(e) { openAdd(name, ip, port, 'manual'); }
+    } catch(e) {
+      openAdd(name, ip, port, 'manual');
+    }
   }
   window.__mlScan = handleScan;   /* 联调钩子：模拟扫码结果 */
   let toastTimer = 0;
@@ -869,10 +974,21 @@ if (location.protocol === 'file:') {
     const name = addName.value.trim(), ip = addIp.value.trim(), port = addPort.value.trim() || '8443';
     if (!name || !ip) { addName.focus(); return; }
     try {
-      await fetch('/api/add?name=' + encodeURIComponent(name) + '&ip=' + encodeURIComponent(ip) + '&port=' + encodeURIComponent(port), {cache: 'no-store'});
-    } catch(e){}
-    closeAdd();
-    loadPcs();
+      if (!(await waitWsOpen())) throw new Error('websocket not ready');
+      const r = await fetch('/api/add?name=' + encodeURIComponent(name) + '&ip=' + encodeURIComponent(ip) + '&port=' + encodeURIComponent(port), {cache: 'no-store'});
+      const d = await r.json();
+      if (!d.ok) throw new Error('add failed');
+      const list = await (await fetch('/api/pcs', {cache: 'no-store'})).json();
+      const hit = (list.pcs || []).find(p => p.ip === ip && String(p.port) === String(port));
+      if (hit) {
+        const ok = await switchPc(hit.id, name);
+        if (!ok) return;
+      }
+      closeAdd();
+      loadPcs();
+    } catch(e) {
+      toast(t('switch_fail'));
+    }
   });
 
   const helpBtn = document.getElementById('helpBtn');

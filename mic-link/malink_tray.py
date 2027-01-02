@@ -22,12 +22,12 @@ from pathlib import Path
 QT_OK = True
 QT_ERR = ""
 try:
-    from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
+    from PySide6.QtCore import QObject, QPoint, QRect, Qt, QThread, QTimer, Signal
     from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
-                                   QMenu, QMessageBox, QPushButton, QSystemTrayIcon,
-                                   QVBoxLayout, QWidget)
+                                   QMenu, QMessageBox, QProgressBar, QPushButton,
+                                   QSystemTrayIcon, QVBoxLayout, QWidget)
 except Exception as _e:          # Win7 / 8.1 / Server2012 等无 Qt6：降级 pystray
     QT_OK = False
     QT_ERR = str(_e)
@@ -58,6 +58,8 @@ INK = "#e9e4d8"
 MUTED = "#8a8f9c"
 GOLD = "#d3b078"
 GOLD2 = "#f0d9a8"
+GREEN = "#43e083"
+GREEN2 = "#8ff0b8"
 
 
 # ---------------------------------------------------------------- 与本机服务通信
@@ -149,27 +151,46 @@ def qr_bytes():
 
 
 # ---------------------------------------------------------------- 图标
-def tray_pixmap(connected=False, talking=False, pulse=False, size=64):
-    """托盘状态图标：未连接灰色；已连接金色；正在传音时外圈呼吸闪烁。"""
+def tray_pixmap(connected=False, talking=False, pulse=False, connecting=False, size=64):
+    """托盘状态图标：灰=未连接，金=等待/连接中，绿=已连接，绿色呼吸=正在传音。"""
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing, True)
     r = size / 64.0
 
-    if connected and pulse:
+    if talking and pulse:
+        glow = QColor(GREEN)
+        glow.setAlpha(78)
+        p.setBrush(glow)
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(0, 0, size, size, int(18 * r), int(18 * r))
+    elif connecting and pulse:
         glow = QColor(GOLD)
-        glow.setAlpha(72 if talking else 42)
+        glow.setAlpha(48)
         p.setBrush(glow)
         p.setPen(Qt.NoPen)
         p.drawRoundedRect(0, 0, size, size, int(18 * r), int(18 * r))
 
-    border = QColor(GOLD if connected else "#3a4150")
+    if talking or connected:
+        main = GREEN
+        mic = GREEN2
+        dot = GREEN
+    elif connecting:
+        main = GOLD
+        mic = GOLD2
+        dot = GOLD2
+    else:
+        main = "#3a4150"
+        mic = "#7d8595"
+        dot = "#6b7280"
+
+    border = QColor(main)
     p.setBrush(QColor("#12151d"))
     p.setPen(QPen(border, max(1, int(2 * r))))
     p.drawRoundedRect(int(3 * r), int(3 * r), int(58 * r), int(58 * r), int(14 * r), int(14 * r))
 
-    mic_color = QColor(GOLD2 if connected else "#7d8595")
+    mic_color = QColor(mic)
     p.setPen(QPen(mic_color, max(2, int(3 * r)), Qt.SolidLine, Qt.RoundCap))
     p.setBrush(mic_color)
     p.drawRoundedRect(int(26 * r), int(12 * r), int(12 * r), int(22 * r), int(6 * r), int(6 * r))
@@ -178,22 +199,29 @@ def tray_pixmap(connected=False, talking=False, pulse=False, size=64):
     p.drawLine(int(32 * r), int(42 * r), int(32 * r), int(50 * r))
     p.drawLine(int(24 * r), int(51 * r), int(40 * r), int(51 * r))
 
-    # 右下角状态点：灰=等待连接，金=已连接，亮绿=正在传输。
-    dot = QColor("#6b7280")
-    if talking:
-        dot = QColor("#43e083")
-    elif connected:
-        dot = QColor(GOLD2)
     p.setPen(QPen(QColor("#0a0d13"), max(2, int(2.5 * r))))
-    p.setBrush(dot)
+    p.setBrush(QColor(dot))
     d = int(13 * r)
     p.drawEllipse(int((64 - 17) * r), int((64 - 17) * r), d, d)
     p.end()
     return pm
 
 
-def tray_icon(connected=False, talking=False, pulse=False):
-    return QIcon(tray_pixmap(connected, talking, pulse))
+def tray_icon(connected=False, talking=False, pulse=False, connecting=False):
+    return QIcon(tray_pixmap(connected, talking, pulse, connecting))
+
+
+class QrFetchWorker(QObject):
+    ok = Signal(dict, bytes)
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            info = self_info()
+            data = qr_bytes()
+            self.ok.emit(info, data)
+        except Exception as e:
+            self.failed.emit(str(e))
 
 
 # ---------------------------------------------------------------- 二维码窗口
@@ -256,6 +284,31 @@ class QrWindow(QWidget):
         row.addWidget(self.lb_qr)
         row.addStretch(1)
         lay.addLayout(row)
+
+        self.qr_overlay = QFrame(self.lb_qr)
+        self.qr_overlay.setGeometry(0, 0, 292, 292)
+        self.qr_overlay.setStyleSheet(
+            "QFrame { background: rgba(255,255,255,242); border: 1px solid #d8dde8;"
+            "border-radius: 8px; }"
+            "QLabel { color: #172033; font-size: 13px; font-weight: 700; }"
+            "QProgressBar { border: none; background: #e8edf5; border-radius: 5px;"
+            "height: 8px; text-align: center; }"
+            "QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            "stop:0 #d3b078, stop:1 #f0d9a8); border-radius: 5px; }")
+        ov = QVBoxLayout(self.qr_overlay)
+        ov.setContentsMargins(28, 0, 28, 0)
+        ov.addStretch(1)
+        self.lb_loading = QLabel("正在刷新二维码…")
+        self.lb_loading.setAlignment(Qt.AlignCenter)
+        ov.addWidget(self.lb_loading)
+        self.qr_progress = QProgressBar()
+        self.qr_progress.setRange(0, 0)
+        self.qr_progress.setTextVisible(False)
+        self.qr_progress.setFixedHeight(8)
+        ov.addSpacing(12)
+        ov.addWidget(self.qr_progress)
+        ov.addStretch(1)
+        self.qr_overlay.hide()
         lay.addSpacing(12)
 
         self.lb_tip = QLabel("等待手机扫码连接…")
@@ -303,36 +356,64 @@ class QrWindow(QWidget):
         foot.setAlignment(Qt.AlignCenter)
         lay.addWidget(foot)
 
-    def refresh(self):
-        info = self_info()
+    def apply_qr(self, info, data):
         self.info = info
         self.lb_name.setText(info["name"])
         self.lb_url.setText("https://%s:%s" % (info["ip"], info["port"]))
         self.setWindowTitle("Malink 客户端 · " + info["name"])
+        pm = QPixmap()
+        pm.loadFromData(data, "PNG")
+        self.photo = pm.scaled(264, 264, Qt.KeepAspectRatio, Qt.FastTransformation)
+        self.lb_qr.setPixmap(self.photo)
+
+    def refresh(self):
         try:
-            data = qr_bytes()
-            pm = QPixmap()
-            pm.loadFromData(data, "PNG")
-            self.photo = pm.scaled(264, 264, Qt.KeepAspectRatio, Qt.FastTransformation)
-            self.lb_qr.setPixmap(self.photo)
+            self.apply_qr(self_info(), qr_bytes())
         except Exception as e:
             self.lb_qr.setText("二维码获取失败\n%s" % e)
 
-    def manual_refresh(self):
-        self.btn_refresh.setEnabled(False)
-        self.lb_tip.setText("正在刷新二维码和连接状态…")
-        self.lb_sub.setText("如果手机仍连不上，请点“重启电脑服务”")
-        QTimer.singleShot(80, self._do_manual_refresh)
+    def set_loading(self, loading, text="正在刷新二维码…"):
+        self.qr_overlay.setVisible(loading)
+        self.lb_loading.setText(text)
+        self.btn_refresh.setEnabled(not loading)
+        if loading:
+            self.lb_tip.setText("正在刷新二维码和连接状态…")
+            self.lb_sub.setText("请稍候，刷新完成后可重新扫码")
 
-    def _do_manual_refresh(self):
+    def manual_refresh(self):
+        if getattr(self, "fetch_thread", None) is not None and self.fetch_thread.isRunning():
+            return
+        self.set_loading(True)
+        self.fetch_thread = QThread(self)
+        self.fetch_worker = QrFetchWorker()
+        self.fetch_worker.moveToThread(self.fetch_thread)
+        self.fetch_worker.ok.connect(self._on_qr_ok)
+        self.fetch_worker.failed.connect(self._on_qr_failed)
+        self.fetch_thread.started.connect(self.fetch_worker.run)
+        self.fetch_worker.ok.connect(self.fetch_thread.quit)
+        self.fetch_worker.failed.connect(self.fetch_thread.quit)
+        self.fetch_thread.finished.connect(self.fetch_worker.deleteLater)
+        self.fetch_thread.finished.connect(self.fetch_thread.deleteLater)
+        self.fetch_thread.finished.connect(self._on_fetch_finished)
+        self.fetch_thread.start()
+
+    def _on_qr_ok(self, info, data):
         try:
-            self.refresh()
-            self.lb_sub.setText("二维码已刷新，请用手机 MALIVE 重新扫码")
+            self.apply_qr(info, data)
+            self.lb_tip.setText("二维码已刷新")
+            self.lb_sub.setText("请用手机 MALIVE 重新扫码；连接成功后窗口会自动关闭")
         except Exception as e:
-            self.lb_tip.setText("刷新失败")
-            self.lb_sub.setText(str(e)[:120])
-        finally:
-            self.btn_refresh.setEnabled(True)
+            self._on_qr_failed(str(e))
+
+    def _on_qr_failed(self, err):
+        self.lb_tip.setText("刷新失败")
+        self.lb_sub.setText(str(err)[:120])
+        self.lb_qr.setText("二维码获取失败\n%s" % str(err)[:80])
+
+    def _on_fetch_finished(self):
+        self.set_loading(False)
+        self.fetch_thread = None
+        self.fetch_worker = None
 
     def confirm_restart_service(self):
         answer = QMessageBox.question(
@@ -366,6 +447,8 @@ class QrWindow(QWidget):
         status = status or {}
         self.connected = True
         self.closing = True
+        self.qr_overlay.hide()
+        self.btn_refresh.setEnabled(True)
         peer = status.get("peer") or "手机"
         self.lb_tip.setText("✓ 扫码连接成功")
         if status.get("active"):
@@ -379,7 +462,7 @@ class QrWindow(QWidget):
     def update_live(self, status):
         if not self.isVisible():
             return
-        if status.get("connected"):
+        if status.get("phone_connected", status.get("connected")):
             if not self.connected:
                 self.mark_connected(status)
             elif not self.closing:
@@ -508,19 +591,24 @@ def main():
     tray.activated.connect(on_tray_activated)
     tray.show()
 
-    live = {"connected": False, "active": False, "known": False, "phase": 0, "errors": 0}
+    live = {"connected": False, "phone": False, "connecting": False,
+            "active": False, "known": False, "phase": 0, "errors": 0}
 
     def render_tray():
         connected = live["connected"]
+        connecting = live["connecting"]
         talking = live["active"]
-        pulse = connected and (talking or live["phase"] % 2 == 0)
-        tray.setIcon(tray_icon(connected, talking, pulse))
+        pulse = talking
+        tray.setIcon(tray_icon(connected, talking, pulse, connecting))
         if talking:
             text = "MALIVE：正在传输语音"
-            status_text = "状态：手机正在传音"
+            status_text = "状态：正在传输语音"
         elif connected:
-            text = "MALIVE：手机已连接"
-            status_text = "状态：手机已连接"
+            text = "MALIVE：已连接"
+            status_text = "状态：已连接"
+        elif connecting:
+            text = "MALIVE：正在连接目标电脑"
+            status_text = "状态：正在连接目标电脑…"
         else:
             text = "MALIVE：等待手机连接"
             status_text = "状态：等待手机扫码连接"
@@ -546,15 +634,20 @@ def main():
         try:
             status = json.loads(api_get("/api/tray", 1.0).decode("utf-8"))
             live["errors"] = 0
-            connected = bool(status.get("connected"))
+            phone = bool(status.get("phone_connected", status.get("connected")))
+            route = bool(status.get("route_connected", status.get("connected")))
+            connected = phone or route
+            connecting = bool(status.get("connecting"))
             active = bool(status.get("active"))
-            was_connected = live["connected"]
+            was_phone = live["phone"]
+            live["phone"] = phone
             live["connected"] = connected
+            live["connecting"] = connecting
             live["active"] = active
             live["known"] = True
-            if connected and not was_connected:
+            if phone and not was_phone:
                 on_connected(status)
-            elif not connected and was_connected:
+            elif not phone and was_phone:
                 on_disconnected()
             if win.isVisible():
                 win.update_live(status)
@@ -564,6 +657,8 @@ def main():
             live["errors"] += 1
             if live["errors"] >= 5:
                 live["connected"] = False
+                live["phone"] = False
+                live["connecting"] = False
                 live["active"] = False
                 render_tray()
 

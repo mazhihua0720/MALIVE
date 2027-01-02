@@ -23,7 +23,7 @@ PORT = 8443
 NAME = None
 BEACON_PORT = 8446
 
-state = {"active": False, "mode": "ptt", "priming": False, "codec": "pcm", "owner": None}
+state = {"active": False, "mode": "ptt", "priming": False, "codec": "pcm", "owner": None, "peer": ""}
 LIVE = {}   # 在线的非中继连接：cid -> conn（conn["codec"] 记录它 hello 协商的编码，conn["ts"] 为连接时刻）
 RXSTAT = {"seq": None, "count": 0}
 PREBUFFER = 4800
@@ -684,10 +684,45 @@ async def relay_loop(ip, port, target_id):
         print("[路由] 转发通道关闭")
 
 
-def select_target(tid):
-    if tid == NET["target"]:
-        return
-    NET["target"] = tid
+def _apply_local_ctrl():
+    """切回本机时恢复手机当前会话，避免常开/按住状态在切换后丢失。"""
+    state["codec"] = CTRL.get("codec", "pcm")
+    state["mode"] = CTRL.get("mode", "ptt")
+    state["active"] = bool(CTRL.get("active"))
+    state["priming"] = state["active"]
+    if state["active"]:
+        if state["codec"] == "opus" and PIPE is None:
+            start_pipe()
+        if PIPE is not None:
+            PIPE.press_t = time.monotonic()
+            PIPE.pcm_t = None
+
+
+async def select_target(tid):
+    """切换接收电脑。远程链路是否真正就绪由 wait_target_route 轮询。"""
+    target = tid or NET["id"]
+    if target == NET["target"]:
+        link = LINK.get("active")
+        ready = target == NET["id"] or bool(link and link.get("alive"))
+        return {"ok": True, "target": NET["target"] or NET["id"],
+                "route_connected": ready, "route_kind": (link or {}).get("route", {}).get("kind") if link else "local",
+                "via": NET.get("via")}
+
+    if target != NET["id"] and target not in NET["peers"]:
+        print("[路由] 目标不在线:", target)
+        return {"ok": False, "target": NET["target"] or NET["id"],
+                "route_connected": False, "route_kind": None, "via": NET.get("via")}
+
+    prev_ctrl = dict(CTRL)
+    old_link = LINK.get("active")
+    if old_link and old_link.get("alive"):
+        try:
+            await asyncio.wait_for(
+                old_link["ws"].send(json.dumps({"type": "release"})), timeout=1.0)
+        except Exception:
+            pass
+
+    NET["target"] = target
     state["active"] = False
     drain_queue()
     stop_pipe()
@@ -697,23 +732,50 @@ def select_target(tid):
     LINK["win"].clear()
     LINK["switches"] = 0
     LINK["switch_log"].clear()
-    if NET["relay_task"]:
-        NET["relay_task"].cancel()
-        NET["relay_task"] = None
+
+    old_task = NET["relay_task"]
+    NET["relay_task"] = None
+    if old_task:
+        old_task.cancel()
+        try:
+            await asyncio.wait_for(old_task, timeout=1.2)
+        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+            pass
+    await _close_links()
     NET["relay"] = None
     NET["via"] = None
-    if tid in (None, NET["id"]):
+
+    if target == NET["id"]:
+        CTRL.update(prev_ctrl)
+        _apply_local_ctrl()
         print("[路由] 接收电脑 = 本机")
-        return
-    p = NET["peers"].get(tid)
-    if not p:
-        print("[路由] 目标不在线:", tid)
-        return
+        return {"ok": True, "target": NET["id"], "route_connected": True,
+                "route_kind": "local", "via": None}
+
+    p = NET["peers"][target]
+    CTRL.update(prev_ctrl)
     print("[路由] 接收电脑 =", p["name"], p["ip"])
-    CTRL.update({"codec": "pcm", "rate": 48000, "mode": "ptt", "active": False})
-    NET["via"] = None
     NET["relay_task"] = asyncio.get_running_loop().create_task(
-        relay_loop(p["ip"], p["port"], tid))
+        relay_loop(p["ip"], p["port"], target))
+    return {"ok": True, "target": target, "route_connected": False,
+            "route_kind": None, "via": None}
+
+
+async def wait_target_route(tid, timeout=3.0):
+    """等待入口到目标电脑的中继 WebSocket 真正建立；本机直接就绪。"""
+    if tid in (None, NET["id"]):
+        return True, "local", None
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if NET["target"] != tid:
+            return False, None, NET.get("via")
+        link = LINK.get("active")
+        if link and link.get("alive"):
+            ready = link.get("ready")
+            if ready is None or ready.is_set():
+                return True, link["route"].get("kind"), NET.get("via")
+        await asyncio.sleep(0.12)
+    return False, None, NET.get("via")
 
 
 GEO = {}
@@ -938,9 +1000,11 @@ async def central_task():
         await asyncio.sleep(10)
 
 
-def _takeover_local(cid, data):
+def _takeover_local(cid, data, peer=""):
     """接管本机接收会话（来自任意一条 /relay、热备或主服务器兜底通道）"""
     state["owner"] = cid
+    if peer:
+        state["peer"] = peer
     newc = data.get("codec", "opus")
     if newc != state["codec"]:
         stop_pipe()
@@ -1015,11 +1079,11 @@ async def agent_proc(raw, conn, send):
             await send(json.dumps({"type": "hello_ack"}))
             return
         if state.get("owner") != cid:
-            _takeover_local(cid, {"codec": data.get("codec", "pcm"), "mode": state["mode"], "active": state["active"]})
+            _takeover_local(cid, {"codec": data.get("codec", "pcm"), "mode": state["mode"], "active": state["active"]}, "central-relay")
         print("[编码]", state["codec"], data.get("rate", ""))
         return
     if t == "takeover":
-        _takeover_local(cid, data)
+        _takeover_local(cid, data, "central-relay")
         await send(json.dumps({"type": "takeover_ack"}))
         return
     if state.get("owner") != cid:
@@ -1133,6 +1197,8 @@ async def relay_hop(ws, to):
 def _adopt_local(cid, conn, codec=None):
     """把当前会话所有权交给仍在线的连接 cid：同步编码并按需重建 Opus 管道，会话先回到静音。"""
     state["owner"] = cid
+    if conn.get("peer"):
+        state["peer"] = conn["peer"]
     state["active"] = False
     state["priming"] = False
     drain_queue()
@@ -1173,6 +1239,7 @@ async def handler(ws):
             state["codec"] = "pcm"      # 每连接重置，hello 重新协商，避免跨会话串码
             stop_pipe()
         state["owner"] = cid
+        state["peer"] = peer or state.get("peer", "")
     print("[+] 连接:", ws.remote_address, "(中继)" if is_relay else "(手机)")
     try:
         async for msg in ws:
@@ -1203,8 +1270,20 @@ async def handler(ws):
                                           "rx": conn["last_seq"]}))
                 continue
             if t == "takeover" and is_relay:
-                _takeover_local(cid, data)
+                _takeover_local(cid, data, peer)
                 await ws.send(json.dumps({"type": "takeover_ack"}))
+                continue
+            if t == "release" and is_relay:
+                if state.get("owner") == cid:
+                    state["active"] = False
+                    state["owner"] = None
+                    state["peer"] = ""
+                    drain_queue()
+                    asyncio.create_task(_release_pipe_later())
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
                 continue
             if t == "hello" and is_relay and data.get("standby"):
                 await ws.send(json.dumps({"type": "hello_ack"}))
@@ -1219,6 +1298,8 @@ async def handler(ws):
                         _adopt_local(cid, conn, data.get("codec") if t == "hello" else None)
                     if t == "hello":
                         newcodec = data.get("codec", "pcm")
+                        CTRL["codec"] = newcodec
+                        CTRL["rate"] = data.get("rate", 48000)
                         if newcodec != state["codec"]:
                             stop_pipe()
                         state["codec"] = newcodec
@@ -1226,6 +1307,7 @@ async def handler(ws):
                             start_pipe()
                         print("[编码]", state["codec"], data.get("rate", ""))
                     elif t == "ptt_start":
+                        CTRL["active"] = True
                         drain_queue()
                         state["active"] = True
                         state["priming"] = True
@@ -1236,12 +1318,15 @@ async def handler(ws):
                             PIPE.pcm_t = None
                         print("[PTT] 按下，开始接收")
                     elif t == "ptt_stop":
+                        CTRL["active"] = False
                         state["active"] = False
                         drain_queue()
                         print("[PTT] 松开，立即静音（管道热备）")
                     else:
                         state["mode"] = data.get("mode", "ptt")
+                        CTRL["mode"] = state["mode"]
                         state["active"] = (state["mode"] == "always")
+                        CTRL["active"] = state["active"]
                         state["priming"] = state["active"]
                         if state["active"]:
                             if PIPE is None:
@@ -1274,6 +1359,7 @@ async def handler(ws):
             if state.get("owner") == cid:
                 state["active"] = False
                 state["owner"] = None
+                state["peer"] = ""
                 drain_queue()
                 if not is_relay and LIVE:
                     # 还有别的手机网页连接在线（例如切网/刷新时的旧页面）：直接交给最近连上的那条
@@ -1285,28 +1371,61 @@ async def handler(ws):
 
 
 def roster():
+    target = NET["target"] or NET["id"]
+    link = LINK.get("active")
+    route = link.get("route") if link else None
+    route_connected = target == NET["id"] or bool(link and link.get("alive"))
+    target_name = NET["name"] if target == NET["id"] else (NET["peers"].get(target, {}).get("name") or target)
     pcs = [{"id": NET["id"], "name": NET["name"], "ip": NET["ip"],
-            "port": PORT, "live": state["active"], "online": True, "self": True}]
+            "port": PORT, "live": state["active"], "online": True, "self": True,
+            "selected": target == NET["id"], "route_connected": target == NET["id"]}]
     for p in NET["peers"].values():
+        selected = p["id"] == target
         pcs.append({"id": p["id"], "name": p["name"], "ip": p["ip"],
                     "port": p["port"], "live": p.get("live", False),
-                    "online": p.get("online", True), "self": False})
+                    "online": p.get("online", True), "self": False,
+                    "selected": selected,
+                    "route_connected": selected and route_connected})
     pcs.sort(key=lambda x: (not x["self"], x["name"]))
-    return {"target": NET["target"] or NET["id"], "pcs": pcs}
+    return {
+        "target": target,
+        "target_name": target_name,
+        "route_connected": route_connected,
+        "route_kind": route.get("kind") if route else ("local" if target == NET["id"] else None),
+        "connecting": target != NET["id"] and not route_connected,
+        "pcs": pcs,
+    }
 
 
 def tray_status():
-    """供本机托盘轮询：只表示手机网页/APP 的 WebSocket 是否在线，不等同于正在说话。"""
+    """供本机托盘轮询：区分手机连接、目标路由连接、正在传音三种状态。"""
     latest = None
     if LIVE:
         cid = max(LIVE, key=lambda k: LIVE[k].get("ts", 0))
         latest = LIVE[cid]
+    target = NET.get("target") or NET["id"]
+    link = LINK.get("active")
+    route = link.get("route") if link else None
+    route_connected = target == NET["id"] or bool(link and link.get("alive"))
+    relay_connected = target != NET["id"] and bool(link and link.get("alive"))
+    incoming_connected = state.get("owner") is not None
+    phone_connected = bool(LIVE)
+    # 本机空闲时 route_connected 只表示本地音频就绪，不能把托盘误判为已连接。
+    connected = phone_connected or relay_connected or incoming_connected
     return {
-        "connected": bool(LIVE),
+        "connected": connected,
+        "phone_connected": phone_connected,
+        "route_connected": route_connected,
+        "relay_connected": relay_connected,
+        "incoming_connected": incoming_connected,
+        "connecting": target != NET["id"] and not route_connected,
         "clients": len(LIVE),
         "active": bool(state.get("active")),
         "has_owner": state.get("owner") is not None,
-        "peer": (latest or {}).get("peer", ""),
+        "peer": state.get("peer") or (latest or {}).get("peer", ""),
+        "target": target,
+        "target_name": NET["name"] if target == NET["id"] else NET["peers"].get(target, {}).get("name", ""),
+        "route_kind": route.get("kind") if route else ("local" if target == NET["id"] else None),
         "name": NET.get("name", ""),
         "ip": NET.get("ip", ""),
         "external_ip": NET.get("external_ip", NET.get("ip", "")),
@@ -1441,10 +1560,13 @@ async def process_request(connection, request):
         return resp
     if u.path == "/api/select":
         tid = (parse_qs(u.query).get("id") or [None])[0]
-        ok = tid in (None, NET["id"]) or tid in NET["peers"]
-        if ok:
-            select_target(tid)
-        resp = connection.respond(HTTPStatus.OK, json.dumps({"ok": ok, "target": NET["target"] or NET["id"]}))
+        result = await select_target(tid)
+        if result.get("ok") and tid not in (None, NET["id"]):
+            ready, kind, via = await wait_target_route(tid, 3.0)
+            result["route_connected"] = ready
+            result["route_kind"] = kind
+            result["via"] = via
+        resp = connection.respond(HTTPStatus.OK, json.dumps(result))
         resp.headers["Content-Type"] = "application/json; charset=utf-8"
         return resp
     if u.path == "/api/add":
