@@ -5,8 +5,8 @@
 param(
     [string]$Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'C:\Users\Administrator\tools\android-sdk' }),
     [string]$Jdk = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { 'C:\Users\Administrator\tools\jdk17\jdk-17.0.21.1+2' }),
-    [string]$Version = '2.4.7',
-    [int]$VersionCode = 247,
+    [string]$Version = '2.4.8',
+    [int]$VersionCode = 248,
     [string]$Python = 'C:\Users\Administrator\AppData\Local\Doubao\User Data\sandbox_runtime\bases\443d029cf52a32ab98529bf54f395ce1\python\python.exe',
     [string]$Out = ''
 )

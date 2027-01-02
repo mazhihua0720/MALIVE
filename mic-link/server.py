@@ -762,7 +762,7 @@ async def geo_cc(ip):
 
 
 VERSION = (BASE / "VERSION").read_text(encoding="utf-8").strip() if (BASE / "VERSION").exists() else "0.0.0"
-BUILD = 20261230
+BUILD = 20270102
 CENTRAL = (BASE / "central.txt").read_text(encoding="utf-8").strip() if (BASE / "central.txt").exists() else ""
 NO_UPDATE = FROZEN   # 打包成 APP（PyInstaller 冻结）后无法用 zip 覆盖自身，关闭自更新
 
@@ -1319,6 +1319,34 @@ def tray_status():
     }
 
 
+def is_private_control_peer(connection):
+    """手动重启属于本机恢复动作，只允许本机/蒲公英/局域网等私网来源触发。"""
+    try:
+        host = connection.remote_address[0]
+        if host in ("::1",):
+            return True
+        return ipaddress.ip_address(host).is_private
+    except Exception:
+        return False
+
+
+def request_manual_restart(source="phone"):
+    """写看门狗重启请求；Windows 看门狗会在数秒内消费并精确重启 server.py。"""
+    tools_dir = pathlib.Path.home() / "tools"
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    request_file = tools_dir / "malive_restart_request.json"
+    payload = {
+        "id": str(time.time_ns()),
+        "requested_at": time.time(),
+        "source": str(source)[:40],
+        "port": PORT,
+    }
+    tmp_file = request_file.with_suffix(".json.tmp")
+    tmp_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp_file.replace(request_file)
+    return payload
+
+
 def qr_png():
     import qrcode
     payload = json.dumps({
@@ -1476,6 +1504,37 @@ async def process_request(connection, request):
             "rx_seq": RXSTAT["seq"], "rx_count": RXSTAT["count"],
             "switches": LINK["switches"]
         }, ensure_ascii=False))
+        resp.headers["Content-Type"] = "application/json; charset=utf-8"
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    if u.path == "/api/control/restart":
+        if request.method != "POST":
+            resp = connection.respond(HTTPStatus.METHOD_NOT_ALLOWED,
+                                       json.dumps({"ok": False, "error": "POST only"}))
+            resp.headers["Content-Type"] = "application/json; charset=utf-8"
+            return resp
+        if request.headers.get("X-MALIVE-Control", "") != "restart":
+            resp = connection.respond(HTTPStatus.FORBIDDEN,
+                                      json.dumps({"ok": False, "error": "missing control header"}))
+            resp.headers["Content-Type"] = "application/json; charset=utf-8"
+            return resp
+        if not is_private_control_peer(connection):
+            resp = connection.respond(HTTPStatus.FORBIDDEN,
+                                      json.dumps({"ok": False, "error": "public address is not allowed"}))
+            resp.headers["Content-Type"] = "application/json; charset=utf-8"
+            return resp
+        try:
+            payload = request_manual_restart("phone-web")
+            print("[恢复] 收到手机端手动重启请求", payload.get("id"))
+            resp = connection.respond(HTTPStatus.OK, json.dumps({
+                "ok": True,
+                "accepted": True,
+                "restart_request_id": payload["id"],
+                "message": "电脑端将在数秒内重启服务",
+            }, ensure_ascii=False))
+        except Exception as e:
+            resp = connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR,
+                                       json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
         resp.headers["Content-Type"] = "application/json; charset=utf-8"
         resp.headers["Cache-Control"] = "no-store"
         return resp

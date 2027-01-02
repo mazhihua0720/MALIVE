@@ -26,8 +26,8 @@ try:
     from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
-                                   QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout,
-                                   QWidget)
+                                   QMenu, QMessageBox, QPushButton, QSystemTrayIcon,
+                                   QVBoxLayout, QWidget)
 except Exception as _e:          # Win7 / 8.1 / Server2012 等无 Qt6：降级 pystray
     QT_OK = False
     QT_ERR = str(_e)
@@ -94,6 +94,23 @@ def ensure_server(wait=15):
             return True
         time.sleep(0.5)
     return False
+
+
+def request_service_restart(source="pc-tray"):
+    """通知看门狗精确重启 server.py；看门狗会在数秒内消费该请求文件。"""
+    tools_dir = Path.home() / "tools"
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    request_file = tools_dir / "malive_restart_request.json"
+    payload = {
+        "id": str(time.time_ns()),
+        "requested_at": time.time(),
+        "source": source,
+        "port": PORT,
+    }
+    tmp_file = request_file.with_suffix(".json.tmp")
+    tmp_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp_file.replace(request_file)
+    return payload
 
 
 def self_info():
@@ -184,7 +201,7 @@ class QrWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Malink 客户端")
-        self.setFixedSize(380, 596)
+        self.setFixedSize(380, 646)
         self.setWindowIcon(tray_icon())
         self.setStyleSheet("""
             QWidget#root { background: %s; }
@@ -259,7 +276,6 @@ class QrWindow(QWidget):
         lay.addSpacing(6)
 
         btns = QHBoxLayout()
-        btns.addStretch(1)
         b1 = QPushButton("打开手机页面")
         b1.setCursor(Qt.PointingHandCursor)
         b1.clicked.connect(self.open_page)
@@ -268,8 +284,18 @@ class QrWindow(QWidget):
         b2.setCursor(Qt.PointingHandCursor)
         b2.clicked.connect(self.hide)
         btns.addWidget(b2)
-        btns.addStretch(1)
         lay.addLayout(btns)
+
+        recovery_btns = QHBoxLayout()
+        self.btn_refresh = QPushButton("刷新二维码/状态")
+        self.btn_refresh.setCursor(Qt.PointingHandCursor)
+        self.btn_refresh.clicked.connect(self.manual_refresh)
+        recovery_btns.addWidget(self.btn_refresh)
+        self.btn_restart = QPushButton("重启电脑服务")
+        self.btn_restart.setCursor(Qt.PointingHandCursor)
+        self.btn_restart.clicked.connect(self.confirm_restart_service)
+        recovery_btns.addWidget(self.btn_restart)
+        lay.addLayout(recovery_btns)
         lay.addStretch(1)
 
         foot = QLabel("右键右下角托盘图标可退出客户端")
@@ -291,6 +317,40 @@ class QrWindow(QWidget):
             self.lb_qr.setPixmap(self.photo)
         except Exception as e:
             self.lb_qr.setText("二维码获取失败\n%s" % e)
+
+    def manual_refresh(self):
+        self.btn_refresh.setEnabled(False)
+        self.lb_tip.setText("正在刷新二维码和连接状态…")
+        self.lb_sub.setText("如果手机仍连不上，请点“重启电脑服务”")
+        QTimer.singleShot(80, self._do_manual_refresh)
+
+    def _do_manual_refresh(self):
+        try:
+            self.refresh()
+            self.lb_sub.setText("二维码已刷新，请用手机 MALIVE 重新扫码")
+        except Exception as e:
+            self.lb_tip.setText("刷新失败")
+            self.lb_sub.setText(str(e)[:120])
+        finally:
+            self.btn_refresh.setEnabled(True)
+
+    def confirm_restart_service(self):
+        answer = QMessageBox.question(
+            self,
+            "重启电脑服务",
+            "会断开当前手机连接，并由看门狗在约 10～30 秒内自动恢复。\n\n确定现在重启吗？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            request_service_restart("pc-qr-window")
+            self.lb_tip.setText("正在重启电脑服务…")
+            self.lb_sub.setText("看门狗将自动恢复；恢复后请重新刷新或扫码")
+            QMessageBox.information(self, "已提交重启", "重启请求已发送，服务恢复后手机可重新连接。")
+        except Exception as e:
+            QMessageBox.warning(self, "重启失败", "无法写入看门狗请求：\n%s" % e)
 
     def set_waiting(self):
         self.connected = False
@@ -427,12 +487,16 @@ def main():
     act_show.triggered.connect(wake_or_boot)
     act_page = QAction("打开手机页面", menu)
     act_page.triggered.connect(lambda: win.open_page())
+    act_refresh = QAction("立即刷新状态/二维码", menu)
+    act_restart = QAction("重启电脑服务", menu)
     act_quit = QAction("退出", menu)
     act_quit.triggered.connect(app.quit)
     menu.addAction(act_status)
     menu.addSeparator()
     menu.addAction(act_show)
     menu.addAction(act_page)
+    menu.addAction(act_refresh)
+    menu.addAction(act_restart)
     menu.addSeparator()
     menu.addAction(act_quit)
     tray.setContextMenu(menu)
@@ -506,6 +570,8 @@ def main():
     status_timer = QTimer(app)
     status_timer.timeout.connect(poll_status)
     status_timer.start(1000)
+    act_refresh.triggered.connect(poll_status)
+    act_restart.triggered.connect(win.confirm_restart_service)
 
     icon_timer = QTimer(app)
     icon_timer.timeout.connect(lambda: (live.__setitem__("phase", live["phase"] + 1), render_tray()))
@@ -547,12 +613,20 @@ def run_pystray():
     def on_page(icon, item):
         webbrowser.open(url + "/")
 
+    def on_restart(icon, item):
+        try:
+            request_service_restart("pc-pystray")
+            icon.notify("MALIVE 服务将在约 10～30 秒内自动重启", "重启请求已提交")
+        except Exception as e:
+            icon.notify(str(e)[:160], "重启失败")
+
     def on_quit(icon, item):
         icon.stop()
 
     menu = pystray.Menu(
         pystray.MenuItem("显示本机二维码", on_qr, default=True),
         pystray.MenuItem("打开手机页面", on_page),
+        pystray.MenuItem("重启电脑服务", on_restart),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("退出", on_quit),
     )

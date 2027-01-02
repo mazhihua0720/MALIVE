@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "malink";
     private static final String KEY_URL = "server_url";
     private static final String KEY_CONFIG_VERSION = "config_version";
-    private static final int CONFIG_VERSION = 247;
+    private static final int CONFIG_VERSION = 248;
     private static final int DEFAULT_PORT = 8443;
     // 当前电脑的蒲公英外网组网地址；公网中继上线后可换成域名。
     private static final String EXTERNAL_HOST = "172.16.1.204";
@@ -471,6 +471,67 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void requestPcRestart(final String pageUrl, final Button button) {
+        if (pageUrl == null) {
+            showSetup("");
+            return;
+        }
+        button.setEnabled(false);
+        button.setText("正在通知电脑重启…");
+        new Thread(() -> {
+            int code = -1;
+            String error = "";
+            HttpURLConnection conn = null;
+            try {
+                Uri u = Uri.parse(pageUrl);
+                int port = u.getPort() > 0 ? u.getPort() : DEFAULT_PORT;
+                URL api = new URL(u.getScheme() + "://" + u.getHost() + ":" + port
+                        + "/api/control/restart");
+                conn = (HttpURLConnection) api.openConnection();
+                if (conn instanceof HttpsURLConnection) {
+                    SSLContext sc = SSLContext.getInstance("TLS");
+                    sc.init(null, new TrustManager[]{new X509TrustManager() {
+                        @Override public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                        @Override public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                        @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                    }}, new SecureRandom());
+                    HttpsURLConnection https = (HttpsURLConnection) conn;
+                    https.setSSLSocketFactory(sc.getSocketFactory());
+                    https.setHostnameVerifier((hostname, session) -> true);
+                }
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("X-MALIVE-Control", "restart");
+                conn.setRequestProperty("Cache-Control", "no-store");
+                conn.setDoOutput(true);
+                conn.getOutputStream().close();
+                code = conn.getResponseCode();
+            } catch (Exception e) {
+                error = safeError(e);
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+
+            final int resultCode = code;
+            final String resultError = error;
+            ui.post(() -> {
+                if (isFinishing()) return;
+                if (resultCode == 200) {
+                    button.setText("已通知重启，约 10～30 秒恢复");
+                    Toast.makeText(this, "电脑服务正在重启，稍后点“刷新并重新连接”", Toast.LENGTH_LONG).show();
+                } else {
+                    button.setEnabled(true);
+                    button.setText("通知失败，点此重试");
+                    Toast.makeText(this,
+                            "无法通知电脑（" + (resultError.isEmpty() ? ("HTTP " + resultCode) : resultError)
+                                    + "）。请在电脑右下角托盘重启服务。",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
+    }
+
     private String vpnSummary() {
         StringBuilder sb = new StringBuilder();
         try {
@@ -560,12 +621,19 @@ public class MainActivity extends Activity {
             root.addView(pgy);
         }
 
-        Button retry = makeButton("重新检测并连接", Color.parseColor("#d3a766"), Color.BLACK, 17);
+        Button retry = makeButton("刷新并重新连接", Color.parseColor("#d3a766"), Color.BLACK, 17);
         retry.setOnClickListener(v -> {
+            retry.setEnabled(false);
+            retry.setText("正在重新检测…");
             if (url != null) connectAndOpen(url);
             else showSetup("");
         });
         root.addView(retry);
+
+        Button restartPc = makeButton("通知电脑重启服务", Color.parseColor("#1b2a24"),
+                Color.parseColor("#9fe0b8"), 15);
+        restartPc.setOnClickListener(v -> requestPcRestart(url, restartPc));
+        root.addView(restartPc);
 
         Button edit = makeButton("修改外网地址 / 重新扫码", Color.parseColor("#243044"),
                 Color.parseColor("#f0d9a8"), 15);

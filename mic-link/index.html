@@ -85,6 +85,16 @@ if (location.protocol === 'file:') {
   }
   @keyframes ripple { from { transform: scale(.92); opacity: .8; } to { transform: scale(1.28); opacity: 0; } }
   #state { margin-top: 10px; font-size: 12px; letter-spacing: .22em; min-height: 18px; color: var(--gold2); }
+  .quick-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+  .quick-actions button {
+    padding: 8px 15px; border-radius: 999px; cursor: pointer; font-family: inherit;
+    font-size: 11px; letter-spacing: .1em; border: 1px solid rgba(211,176,120,.42);
+    background: rgba(211,176,120,.12); color: var(--gold2);
+  }
+  .quick-actions button.secondary {
+    border-color: var(--line); background: var(--glass); color: var(--muted);
+  }
+  .quick-actions button:disabled { opacity: .55; cursor: wait; }
 
   .mode {
     margin-top: 22px; width: 100%; max-width: 340px;
@@ -247,6 +257,10 @@ if (location.protocol === 'file:') {
     </button>
   </div>
   <div id="state"></div>
+  <div class="quick-actions">
+    <button id="reloadConnBtn" type="button">刷新重连</button>
+    <button id="restartPcBtn" class="secondary" type="button">重启电脑服务</button>
+  </div>
 
   <div class="mode">
     <span data-i18n="mode">常开模式 · 一直收音</span>
@@ -303,6 +317,8 @@ if (location.protocol === 'file:') {
   const cMic = document.getElementById('cMic');
   const stateEl = document.getElementById('state');
   const alwaysEl = document.getElementById('always');
+  const reloadConnBtn = document.getElementById('reloadConnBtn');
+  const restartPcBtn = document.getElementById('restartPcBtn');
 
   /* ---- 中英双语：IP 归属自动识别 + 手动切换（手动优先并持久化） ---- */
   const I18N = {
@@ -328,6 +344,10 @@ if (location.protocol === 'file:') {
       st_conn: '连接电脑中…', st_tap: '点大按钮开启麦克风', st_talk: '● 正在说话…',
       st_always: '● 常开收音中', st_ready: '就绪 · 麦克风已释放',
       st_permit: '请允许麦克风权限后刷新页面', upd: '发现新版本 · 点按刷新',
+      refresh_conn: '刷新重连', restart_pc: '重启电脑服务',
+      restart_confirm: '会短暂断开连接，并让电脑端服务在约 10～30 秒内自动恢复。确定重启吗？',
+      restart_sent: '已通知电脑重启，恢复后会自动刷新', restart_failed: '暂时无法通知电脑，请在电脑托盘点击“重启电脑服务”',
+      restart_wait: '正在等待电脑服务重启…',
       addedSwitch: '已添加并切换：{p}'
     },
     en: {
@@ -352,6 +372,11 @@ if (location.protocol === 'file:') {
       st_conn: 'Connecting to PC…', st_tap: 'Tap the big button to start the mic', st_talk: '● Talking…',
       st_always: '● Always-on listening', st_ready: 'Ready · mic released',
       st_permit: 'Allow microphone access, then reload', upd: 'New version · tap to reload',
+      refresh_conn: 'Refresh & reconnect', restart_pc: 'Restart PC service',
+      restart_confirm: 'This briefly disconnects and restarts the PC service in about 10–30 seconds. Continue?',
+      restart_sent: 'Restart requested. This page will reload when the PC is back.',
+      restart_failed: 'Cannot reach the PC. Use “Restart PC service” from the Windows tray.',
+      restart_wait: 'Waiting for the PC service to restart…',
       addedSwitch: 'Added & switched: {p}'
     }
   };
@@ -383,6 +408,8 @@ if (location.protocol === 'file:') {
     const hb = document.getElementById('helpBtn');
     hb.innerHTML = t('help') + ' <span class="arr">▾</span>';
     document.getElementById('langBtn').textContent = lang === 'zh' ? 'English' : '中文';
+    reloadConnBtn.textContent = t('refresh_conn');
+    restartPcBtn.textContent = t('restart_pc');
     if (updShown) document.getElementById('updBanner').textContent = t('upd');
     ptt.setAttribute('aria-label', t('hold'));
     if (!cConn._k) setChip(cConn, 'conn_off', '');
@@ -394,7 +421,7 @@ if (location.protocol === 'file:') {
   }
 
   let ws = null, wsOk = false;
-  const PAGE_BUILD = 20261230;
+  const PAGE_BUILD = 20270102;
   let updShown = false;
   function showUpd() {
     updShown = true;
@@ -409,6 +436,67 @@ if (location.protocol === 'file:') {
     } catch(e){}
   }, 30000);
   document.getElementById('updBanner').addEventListener('click', () => location.reload());
+
+  reloadConnBtn.addEventListener('click', () => {
+    reloadConnBtn.disabled = true;
+    stateEl.textContent = t('st_conn');
+    try {
+      const url = new URL(location.href);
+      url.searchParams.set('r', String(Date.now()));
+      location.replace(url.toString());
+    } catch (e) {
+      location.reload();
+    }
+  });
+
+  let pcRestarting = false;
+  async function waitForPcRestart(startedAt) {
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      try {
+        const resp = await fetch('/api/health?r=' + Date.now(), {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(3000)
+        });
+        if (resp.ok && Date.now() - startedAt > 8000) {
+          location.reload();
+          return;
+        }
+      } catch (e) { /* 重启过程中暂时不可达属于预期 */ }
+    }
+    pcRestarting = false;
+    restartPcBtn.disabled = false;
+    restartPcBtn.textContent = t('restart_pc');
+    stateEl.textContent = t('st_conn');
+  }
+
+  restartPcBtn.addEventListener('click', async () => {
+    if (pcRestarting) return;
+    if (!window.confirm(t('restart_confirm'))) return;
+    pcRestarting = true;
+    restartPcBtn.disabled = true;
+    restartPcBtn.textContent = t('restart_wait');
+    stateEl.textContent = t('restart_wait');
+    const startedAt = Date.now();
+    try {
+      const resp = await fetch('/api/control/restart', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {'X-MALIVE-Control': 'restart'},
+        signal: AbortSignal.timeout(6000)
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      toast(t('restart_sent'));
+      waitForPcRestart(startedAt);
+    } catch (e) {
+      pcRestarting = false;
+      restartPcBtn.disabled = false;
+      restartPcBtn.textContent = t('restart_pc');
+      toast(t('restart_failed'));
+    }
+  });
+
   let ctx = null, node = null, src = null, micStream = null;
   let micReady = false, held = false, always = false, pressed = false;
   let wakeLock = null, micRetry = 0;

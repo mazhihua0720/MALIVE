@@ -20,6 +20,7 @@ $ToolsDir = 'C:\Users\Administrator\tools'
 $LogFile = Join-Path $ToolsDir 'malive_watchdog.log'
 $HeartbeatFile = Join-Path $ToolsDir 'malive_watchdog_heartbeat.json'
 $StateFile = Join-Path $ToolsDir 'malive_watchdog_state.json'
+$RestartRequestFile = Join-Path $ToolsDir 'malive_restart_request.json'
 $Port = 8443
 $CheckIntervalSeconds = 15
 $PortFailThreshold = 2
@@ -35,6 +36,7 @@ $FirewallCheckIntervalMinutes = 60
 $script:PortFailCount = 0
 $script:HttpFailCount = 0
 $script:LastRestartAt = [datetime]::MinValue
+$script:LastManualRestartAt = [datetime]::MinValue
 $script:BackoffUntil = [datetime]::MinValue
 $script:LastPgyCheck = [datetime]::MinValue
 $script:LastFirewallCheck = [datetime]::MinValue
@@ -87,6 +89,29 @@ function Write-WatchState {
         Set-Content -LiteralPath $HeartbeatFile -Value $json -Encoding UTF8
         Set-Content -LiteralPath $StateFile -Value $json -Encoding UTF8
     } catch {}
+}
+
+function Take-ManualRestartRequest {
+    try {
+        if (-not (Test-Path -LiteralPath $RestartRequestFile)) { return $null }
+        $item = Get-Item -LiteralPath $RestartRequestFile -ErrorAction Stop
+        if (((Get-Date) - $item.LastWriteTime).TotalMinutes -gt 5) {
+            Remove-Item -LiteralPath $RestartRequestFile -Force -ErrorAction SilentlyContinue
+            Write-WatchLog 'discarded stale manual restart request'
+            return $null
+        }
+        $raw = Get-Content -LiteralPath $RestartRequestFile -Raw -Encoding UTF8
+        Remove-Item -LiteralPath $RestartRequestFile -Force -ErrorAction SilentlyContinue
+        $data = $raw | ConvertFrom-Json
+        return [pscustomobject]@{
+            Id = [string]$data.id
+            Source = [string]$data.source
+        }
+    } catch {
+        try { Remove-Item -LiteralPath $RestartRequestFile -Force -ErrorAction SilentlyContinue } catch {}
+        Write-WatchLog "manual restart request parse failed: $($_.Exception.Message)" 'WARN'
+        return $null
+    }
 }
 
 function Test-ServerHealth {
@@ -279,8 +304,36 @@ function Ensure-FirewallRule {
 }
 
 function Invoke-OneWatchCycle {
-    $health = Test-ServerHealth
     $now = Get-Date
+    $manualRequest = Take-ManualRestartRequest
+
+    if ($manualRequest) {
+        if (($now - $script:LastManualRestartAt).TotalSeconds -lt 10) {
+            Write-WatchLog "manual restart $($manualRequest.Id) ignored by 10s throttle" 'WARN'
+            return
+        }
+
+        $health = Test-ServerHealth
+        $script:LastManualRestartAt = $now
+        Write-WatchLog "manual restart requested id=$($manualRequest.Id) source=$($manualRequest.Source) detail=$($health.Detail)" 'WARN'
+        $script:LastAction = 'manual-restarting'
+        Write-WatchState -Healthy $false -PortOk $health.PortOk -HttpOk $health.HttpOk -Detail "manual restart: $($health.Detail)"
+
+        Stop-MalinkServer -ListenerPid $health.ListenerPid
+        $recovered = Start-MalinkServer
+        Update-RestartWindow
+
+        $script:PortFailCount = 0
+        $script:HttpFailCount = 0
+        $script:BackoffUntil = [datetime]::MinValue
+        $script:LastAction = if ($recovered) { 'manual-restart-recovered' } else { 'manual-restart-failed' }
+        Write-WatchState -Healthy $recovered -PortOk $recovered -HttpOk $recovered -Detail $(if ($recovered) { 'manual restart recovered' } else { 'manual restart failed' })
+        Repair-PgyVpn
+        Ensure-FirewallRule
+        return
+    }
+
+    $health = Test-ServerHealth
 
     if ($health.Healthy) {
         if ($script:PortFailCount -gt 0 -or $script:HttpFailCount -gt 0) {
@@ -343,19 +396,25 @@ if ($Once) {
 $mutex = New-Object System.Threading.Mutex($false, 'Global\MALIVE_Watchdog_20270102_Health')
 if (-not $mutex.WaitOne(0)) { exit 0 }
 
-Write-WatchLog 'health watchdog started (port + HTTP probe)'
+Write-WatchLog 'health watchdog started (port + HTTP probe + manual restart request)'
 try {
     Ensure-FirewallRule
+    $lastFullCheck = [datetime]::MinValue
     while ($true) {
-        try {
-            Invoke-OneWatchCycle
-        } catch {
-            Write-WatchLog "watchdog cycle error: $($_.Exception.Message)" 'ERROR'
+        $manualPending = Test-Path -LiteralPath $RestartRequestFile
+        $healthDue = ((Get-Date) - $lastFullCheck).TotalSeconds -ge $CheckIntervalSeconds
+        if ($manualPending -or $healthDue) {
             try {
-                Write-WatchState -Healthy $false -PortOk $false -HttpOk $false -Detail "watchdog exception: $($_.Exception.Message)"
-            } catch {}
+                Invoke-OneWatchCycle
+            } catch {
+                Write-WatchLog "watchdog cycle error: $($_.Exception.Message)" 'ERROR'
+                try {
+                    Write-WatchState -Healthy $false -PortOk $false -HttpOk $false -Detail "watchdog exception: $($_.Exception.Message)"
+                } catch {}
+            }
+            $lastFullCheck = Get-Date
         }
-        Start-Sleep -Seconds $CheckIntervalSeconds
+        Start-Sleep -Seconds 3
     }
 } finally {
     try { $mutex.ReleaseMutex() } catch {}
