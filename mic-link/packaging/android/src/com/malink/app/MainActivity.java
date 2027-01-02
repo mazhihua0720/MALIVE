@@ -44,11 +44,21 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
 import java.net.URL;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.util.Enumeration;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 101;
@@ -56,7 +66,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "malink";
     private static final String KEY_URL = "server_url";
     private static final String KEY_CONFIG_VERSION = "config_version";
-    private static final int CONFIG_VERSION = 246;
+    private static final int CONFIG_VERSION = 247;
     private static final int DEFAULT_PORT = 8443;
     // 当前电脑的蒲公英外网组网地址；公网中继上线后可换成域名。
     private static final String EXTERNAL_HOST = "172.16.1.204";
@@ -76,6 +86,8 @@ public class MainActivity extends Activity {
     private EditText urlEdit;
     private TextView setupMsg;
     private boolean scanning;
+    private boolean checking;
+    private int connectSeq;
     private String currentUrl;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private long downloadId = -1;
@@ -101,7 +113,7 @@ public class MainActivity extends Activity {
         if (saved == null || saved.trim().isEmpty()) saved = DEFAULT_EXTERNAL_URL;
         String initialUrl = normalizeUrl(saved);
         if (initialUrl != null) {
-            showWeb(initialUrl);
+            connectAndOpen(initialUrl);
         } else {
             showSetup("");
         }
@@ -254,7 +266,7 @@ public class MainActivity extends Activity {
                 .putString(KEY_URL, url)
                 .putInt(KEY_CONFIG_VERSION, CONFIG_VERSION)
                 .apply();
-        showWeb(url);
+        connectAndOpen(url);
     }
 
     private boolean isObsoleteLanUrl(String raw) {
@@ -347,34 +359,171 @@ public class MainActivity extends Activity {
 
     private void showWeb(String url) {
         scanning = false;
+        checking = false;
         errorView = null;
         currentUrl = url;
         if (web == null) createWeb();
+        try {
+            web.clearCache(true);
+            web.clearView();
+        } catch (Exception ignored) {}
         setContentView(web);
         web.loadUrl(url);
         ensureMicPermission();
-        preflight(url);
     }
 
-    private void preflight(final String url) {
-        final Uri u = Uri.parse(url);
-        final String host = u.getHost();
-        final int port = u.getPort() > 0 ? u.getPort() : DEFAULT_PORT;
-        if (host == null) return;
+    private void connectAndOpen(final String url) {
+        if (url == null) {
+            showSetup("");
+            return;
+        }
+        final int seq = ++connectSeq;
+        checking = true;
+        currentUrl = url;
+        showConnecting(url, "正在检测端口和电脑服务，请稍候…");
+
         new Thread(() -> {
-            boolean reachable = false;
-            try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress(host, port), 5000);
-                reachable = true;
-            } catch (Exception ignored) {}
-            if (!reachable) {
-                ui.post(() -> {
-                    if (!scanning && url.equals(currentUrl) && errorView == null) {
-                        showConnectError(url, "连接超时：手机暂时找不到电脑服务");
+            Uri u = Uri.parse(url);
+            String host = u.getHost();
+            int port = u.getPort() > 0 ? u.getPort() : DEFAULT_PORT;
+            String phoneNetwork = vpnSummary();
+            try {
+                if (host == null || host.isEmpty()) {
+                    throw new IllegalArgumentException("地址中没有电脑 IP 或域名");
+                }
+
+                try (Socket socket = new Socket()) {
+                    socket.connect(new InetSocketAddress(host, port), 4500);
+                } catch (Exception e) {
+                    String hint;
+                    if (host.startsWith("172.") || host.startsWith("10.") || host.startsWith("100.")) {
+                        hint = "手机到电脑的虚拟组网地址不通。请先打开手机蒲公英，确认显示“已连接”，"
+                                + "并确认手机和电脑登录同一账号、加入同一组网。";
+                    } else {
+                        hint = "无法连接电脑端口。请确认电脑端 MALIVE 正在运行、防火墙允许 " + port
+                                + "，或公网端口映射/中继已经配置。";
                     }
+                    finishWithError(seq, url, "① 网络端口连接失败\n" + hint
+                            + "\n\n手机网卡：" + phoneNetwork
+                            + "\n底层信息：" + safeError(e));
+                    return;
+                }
+
+                String tray;
+                try {
+                    tray = probeTrayApi(url);
+                } catch (Exception e) {
+                    finishWithError(seq, url, "② 端口已连通，但 MALIVE 服务响应异常\n"
+                            + "请在电脑上重启 MALIVE 服务后再试。\n\n底层信息：" + safeError(e));
+                    return;
+                }
+
+                if (tray == null || !tray.contains("\"network_mode\"")) {
+                    finishWithError(seq, url, "③ 电脑已响应，但返回内容不是 MALIVE 状态接口\n"
+                            + "请确认端口没有被其他程序占用，或重新扫描电脑端最新二维码。");
+                    return;
+                }
+
+                ui.post(() -> {
+                    if (seq != connectSeq || isFinishing()) return;
+                    checking = false;
+                    showWeb(url);
+                    Toast.makeText(this, "已连接电脑", Toast.LENGTH_SHORT).show();
                 });
+            } catch (Exception e) {
+                finishWithError(seq, url, "连接检测异常：" + safeError(e));
             }
         }).start();
+    }
+
+    private void finishWithError(final int seq, final String url, final String detail) {
+        ui.post(() -> {
+            if (seq != connectSeq || isFinishing()) return;
+            checking = false;
+            showConnectError(url, detail);
+        });
+    }
+
+    private String probeTrayApi(String pageUrl) throws Exception {
+        URL api = new URL(pageUrl + "api/tray");
+        HttpURLConnection conn = (HttpURLConnection) api.openConnection();
+        try {
+            if (conn instanceof HttpsURLConnection) {
+                SSLContext sc = SSLContext.getInstance("TLS");
+                sc.init(null, new TrustManager[]{new X509TrustManager() {
+                    @Override public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                    @Override public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                    @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                }}, new SecureRandom());
+                HttpsURLConnection https = (HttpsURLConnection) conn;
+                https.setSSLSocketFactory(sc.getSocketFactory());
+                https.setHostnameVerifier((hostname, session) -> true);
+            }
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            int code = conn.getResponseCode();
+            if (code != 200) throw new Exception("HTTP " + code);
+            return readAll(conn.getInputStream());
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private String vpnSummary() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            int count = 0;
+            while (interfaces != null && interfaces.hasMoreElements() && count < 6) {
+                NetworkInterface ni = interfaces.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                String name = ni.getName() == null ? "iface" : ni.getName();
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress addr = addrs.nextElement();
+                    String ip = addr.getHostAddress();
+                    if (ip == null || ip.contains(":")) continue;
+                    if (sb.length() > 0) sb.append("；");
+                    sb.append(name).append('=').append(ip);
+                    count++;
+                }
+            }
+        } catch (Exception e) {
+            return "无法读取本机网卡状态";
+        }
+        String value = sb.length() == 0 ? "未读取到 IPv4 地址" : sb.toString();
+        boolean likelyVpn = value.matches("(?is).*(tun|tap|pgy|oray|vpn|172\\.(1[6-9]|2[0-9]|3[01])\\.).*");
+        return value + (likelyVpn ? "（发现 VPN/虚拟网段）" : "（未发现蒲公英虚拟网卡或 172 网段）");
+    }
+
+    private String safeError(Exception e) {
+        String m = e.getMessage();
+        return m == null || m.trim().isEmpty() ? e.getClass().getSimpleName() : m;
+    }
+
+    private void showConnecting(final String url, String status) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.parseColor("#0a0d13"));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(28), dp(48), dp(28), dp(28));
+        scroll.addView(root);
+
+        root.addView(makeText("正在连接电脑", 25, Color.parseColor("#f0d9a8"), true));
+        TextView addr = makeText(url == null ? "" : url, 13, Color.parseColor("#8a94a6"), false);
+        addr.setPadding(0, dp(10), 0, dp(22));
+        root.addView(addr);
+        TextView state = makeText(status, 15, Color.parseColor("#c4cbd6"), false);
+        root.addView(state);
+        TextView tip = makeText("如果手机刚打开蒲公英，首次组网可能需要 10～30 秒。", 13,
+                Color.parseColor("#7f8a9b"), false);
+        tip.setPadding(0, dp(18), 0, 0);
+        root.addView(tip);
+
+        errorView = scroll;
+        setContentView(errorView);
     }
 
     private void showConnectError(final String url, String detail) {
@@ -384,24 +533,24 @@ public class MainActivity extends Activity {
         scroll.setBackgroundColor(Color.parseColor("#0a0d13"));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(28), dp(42), dp(28), dp(28));
+        root.setPadding(dp(28), dp(38), dp(28), dp(28));
         scroll.addView(root);
 
         root.addView(makeText("连不上电脑", 25, Color.parseColor("#f0d9a8"), true));
 
         TextView addr = makeText(url == null ? "" : url, 13, Color.parseColor("#8a94a6"), false);
-        addr.setPadding(0, dp(10), 0, dp(16));
+        addr.setPadding(0, dp(10), 0, dp(14));
         root.addView(addr);
 
         TextView msg = makeText(
-                "当前按外网链路排查：\n\n" +
+                (detail == null ? "连接超时" : detail) + "\n\n" +
+                "请按顺序处理：\n" +
                 "1. 打开手机蒲公英，确认已连接、VPN 授权已允许，并保持后台运行；\n" +
-                "2. 确认手机和电脑蒲公英登录的是同一账号/同一组网；\n" +
-                "3. 外网地址应为蒲公英 IP 或公网域名，当前内置地址是 " + EXTERNAL_HOST + "；\n" +
-                "4. 如果填写的是 192.168 开头地址，手机使用流量时一定无法直达，请重新扫外网二维码；\n" +
-                "5. 电脑端 MALIVE 服务异常时新版看门狗会自动重启，防火墙需允许 8443 端口。\n\n" +
-                "底层错误：" + (detail == null ? "TIMEOUT" : detail),
-                14, Color.parseColor("#c4cbd6"), false);
+                "2. 确认手机和电脑蒲公英登录同一账号、属于同一组网；\n" +
+                "3. 外网地址使用蒲公英 IP 或公网域名，当前内置地址是 " + EXTERNAL_HOST + "；\n" +
+                "4. 如果地址是 192.168 开头，手机使用流量时无法直达，请重新扫外网二维码；\n" +
+                "5. 电脑端 MALIVE 看门狗会自动恢复服务，防火墙需允许 8443 端口。",
+                13.5f, Color.parseColor("#c4cbd6"), false);
         root.addView(msg);
 
         if (canOpenPgyClient()) {
@@ -413,7 +562,7 @@ public class MainActivity extends Activity {
 
         Button retry = makeButton("重新检测并连接", Color.parseColor("#d3a766"), Color.BLACK, 17);
         retry.setOnClickListener(v -> {
-            if (url != null) showWeb(url);
+            if (url != null) connectAndOpen(url);
             else showSetup("");
         });
         root.addView(retry);
@@ -536,7 +685,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 prefs().edit().putString(KEY_URL, url).apply();
-                showWeb(url);
+                connectAndOpen(url);
             });
         }
 
